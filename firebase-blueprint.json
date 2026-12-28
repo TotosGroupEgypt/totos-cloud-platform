@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated platform user with team role and granular permissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "name": { "type": "string", "maxLength": 120 },
+        "team": { "type": "string", "maxLength": 40 },
+        "division": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "name", "team", "status"]
+    },
+    "AuditLog": {
+      "title": "Audit Event",
+      "description": "Immutable corporate audit trail entry across all divisions",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 80 },
+        "division": { "type": "string", "maxLength": 60 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["action", "division", "actorUid", "summary", "createdAt"]
+    },
+    "HrEmployee": {
+      "title": "HR Employee",
+      "description": "Corporate HR employee master record",
+      "type": "object",
+      "properties": {
+        "empCode": { "type": "string", "maxLength": 30 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "division": { "type": "string", "maxLength": 60 },
+        "jobTitle": { "type": "string", "maxLength": 100 },
+        "hireDate": { "type": "string", "maxLength": 20 },
+        "probationEnd": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 30 },
+        "baseSalary": { "type": "number" },
+        "fixedAllowances": { "type": "number" },
+        "payMethod": { "type": "string", "maxLength": 40 },
+        "annualLeaveQuota": { "type": "number" },
+        "casualLeaveQuota": { "type": "number" }
+      },
+      "required": ["empCode", "fullName", "division", "status"]
+    },
+    "HrLeave": {
+      "title": "HR Leave Request",
+      "description": "Employee leave or attendance request",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "empName": { "type": "string", "maxLength": 140 },
+        "leaveType": { "type": "string", "maxLength": 40 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "days": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["ownerUid", "empName", "leaveType", "startDate", "status"]
+    },
+    "HrPayroll": {
+      "title": "HR Payroll Entry",
+      "description": "Monthly salary, advance, deduction, or bonus entry",
+      "type": "object",
+      "properties": {
+        "month": { "type": "string", "maxLength": 10 },
+        "empCode": { "type": "string", "maxLength": 30 },
+        "empName": { "type": "string", "maxLength": 140 },
+        "entryType": { "type": "string", "maxLength": 20 },
+        "baseSalary": { "type": "number" },
+        "allowances": { "type": "number" },
+        "bonuses": { "type": "number" },
+        "deductions": { "type": "number" },
+        "netSalary": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["month", "empCode", "empName", "entryType", "netSalary", "status"]
+    },
+    "HrAsset": {
+      "title": "HR Company Asset",
+      "description": "Company asset assigned to an employee",
+      "type": "object",
+      "properties": {
+        "empCode": { "type": "string", "maxLength": 30 },
+        "empName": { "type": "string", "maxLength": 140 },
+        "assetType": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "handoverDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["empCode", "empName", "assetType", "status"]
+    },
+    "AmazonOrder": {
+      "title": "Amazon Egypt Order",
+      "description": "Order intake record for Totos Amazon Store",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 40 },
+        "asin": { "type": "string", "maxLength": 20 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "qty": { "type": "number" },
+        "purchasedQty": { "type": "number" },
+        "shipBy": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 40 },
+        "opsNotes": { "type": "string", "maxLength": 400 },
+        "preferredStore": { "type": "string", "maxLength": 100 },
+        "imageUrl": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["orderId", "asin", "productName", "qty", "status"]
+    },
+    "AmazonCustody": {
+      "title": "Amazon Custody Shift",
+      "description": "Petty cash custody shift and transfer/expense ledger",
+      "type": "object",
+      "properties": {
+        "custodyCode": { "type": "string", "maxLength": 40 },
+        "officerName": { "type": "string", "maxLength": 120 },
+        "cashReceived": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 40 },
+        "proofFileId": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["custodyCode", "cashReceived", "status"]
+    },
+    "WarehouseProduct": {
+      "title": "Warehouse Product",
+      "description": "Master warehouse product with barcode, shelf, and live stock",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 60 },
+        "nameAr": { "type": "string", "maxLength": 200 },
+        "nameEn": { "type": "string", "maxLength": 200 },
+        "barcode": { "type": "string", "maxLength": 60 },
+        "asin": { "type": "string", "maxLength": 20 },
+        "shelf": { "type": "string", "maxLength": 30 },
+        "stock": { "type": "number" },
+        "reorderLevel": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["sku", "nameAr", "stock", "status"]
+    },
+    "Mgmt2027Record": {
+      "title": "Management 2027 Record",
+      "description": "Unified record for PickUp, Returns, Safe-T, Deduction, Task Calendar, and Products",
+      "type": "object",
+      "properties": {
+        "tab": { "type": "string", "maxLength": 30 },
+        "orderId": { "type": "string", "maxLength": 40 },
+        "claimId": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 240 },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 40 },
+        "assignedTo": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 500 },
+        "refundReason": { "type": "string", "maxLength": 120 },
+        "otp": { "type": "string", "maxLength": 20 },
+        "confirmed": { "type": "boolean" }
+      },
+      "required": ["tab", "status"]
+    },
+    "PrivateFile": {
+      "title": "Private Authorized File",
+      "description": "Server-only private receipt or HR/ID document served exclusively via authorized API",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "division": { "type": "string", "maxLength": 60 },
+        "requiredPerm": { "type": "string", "maxLength": 40 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "mimeType": { "type": "string", "maxLength": 60 },
+        "dataUrl": { "type": "string", "maxLength": 900000 }
+      },
+      "required": ["ownerUid", "division", "requiredPerm", "mimeType", "dataUrl"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": "UserProfile", "description": "User profiles and RBAC permissions" },
+    "/audit_logs/{logId}": { "schema": "AuditLog", "description": "Server-written corporate audit trail" },
+    "/hr_employees/{empId}": { "schema": "HrEmployee", "description": "Corporate HR employee master records" },
+    "/hr_leaves/{leaveId}": { "schema": "HrLeave", "description": "Employee leave and attendance records" },
+    "/hr_payroll/{entryId}": { "schema": "HrPayroll", "description": "Monthly payroll, advances, and deductions" },
+    "/hr_assets/{assetId}": { "schema": "HrAsset", "description": "Company assets assigned to staff" },
+    "/amazon_orders/{orderDocId}": { "schema": "AmazonOrder", "description": "Amazon Egypt order intake and fulfillment state" },
+    "/amazon_custody/{custodyId}": { "schema": "AmazonCustody", "description": "Procurement petty cash shifts and expenses" },
+    "/amazon_warehouse/{skuId}": { "schema": "WarehouseProduct", "description": "Warehouse inventory master products" },
+    "/amazon_mgmt2027/{recordId}": { "schema": "Mgmt2027Record", "description": "Management 2027 PickUp, Returns, Safe-T, Deduction, Tasks, and Products" },
+    "/private_files/{fileId}": { "schema": "PrivateFile", "description": "Server-only private receipts and employee documents" }
+  }
+}

@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// Assumed Data Model (Totos Group Cloud Platform — Backend-Authoritative Architecture):
+//   - Collection users/{uid}: { uid: string, email: string, name: string, team: string, division: string, status: string, phone: string, permissions: map, updatedAt: string } (created & updated exclusively by server.js via firebase-admin)
+//   - Collection audit_logs/{logId}: immutable corporate audit events (server-only)
+//   - Collection hr_employees/{empId}: corporate HR employee master records (server-only)
+//   - Collection hr_leaves/{leaveId}: employee leave requests (server-only)
+//   - Collection hr_payroll/{entryId}: monthly payroll, advances, and deductions (server-only)
+//   - Collection hr_assets/{assetId}: company assets assigned to employees (server-only)
+//   - Collection amazon_orders/{orderDocId}: Amazon Egypt orders & fulfillment states (server-only)
+//   - Collection amazon_custody/{custodyId}: procurement petty cash shifts & expenses (server-only)
+//   - Collection amazon_warehouse/{skuId}: warehouse master products & stock (server-only)
+//   - Collection amazon_mgmt2027/{recordId}: PickUp, Returns, Safe-T, Deduction, Task Calendar, Products (server-only)
+//   - Collection private_files/{fileId}: private receipts, IDs, licenses, and HR documents (server-only via /api/files/:id)
+//
+// Access Matrix:
+//   - /users/{uid}: get = owner only (request.auth.uid == uid); list/create/update/delete = server-only (false)
+//   - /audit_logs/{logId}: read/write = server-only (false)
+//   - /hr_employees/{empId}: read/write = server-only (false)
+//   - /hr_leaves/{leaveId}: read/write = server-only (false)
+//   - /hr_payroll/{entryId}: read/write = server-only (false)
+//   - /hr_assets/{assetId}: read/write = server-only (false)
+//   - /amazon_orders/{orderDocId}: read/write = server-only (false)
+//   - /amazon_custody/{custodyId}: read/write = server-only (false)
+//   - /amazon_warehouse/{skuId}: read/write = server-only (false)
+//   - /amazon_mgmt2027/{recordId}: read/write = server-only (false)
+//   - /private_files/{fileId}: read/write = server-only (false)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /hr_employees/{empId} {
+      allow read, write: if false;
+    }
+
+    match /hr_leaves/{leaveId} {
+      allow read, write: if false;
+    }
+
+    match /hr_payroll/{entryId} {
+      allow read, write: if false;
+    }
+
+    match /hr_assets/{assetId} {
+      allow read, write: if false;
+    }
+
+    match /amazon_orders/{orderDocId} {
+      allow read, write: if false;
+    }
+
+    match /amazon_custody/{custodyId} {
+      allow read, write: if false;
+    }
+
+    match /amazon_warehouse/{skuId} {
+      allow read, write: if false;
+    }
+
+    match /amazon_mgmt2027/{recordId} {
+      allow read, write: if false;
+    }
+
+    match /private_files/{fileId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

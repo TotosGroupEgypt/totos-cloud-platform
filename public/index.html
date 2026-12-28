@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Totos Group — منصة الإدارة والعمليات</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=El+Messiri:wght@400;600;700&family=Oswald:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">TG</div>
+        <div>
+          <div class="brand-title">Totos Group</div>
+          <div class="brand-sub" id="brand-sub">منصة الإدارة الموحّدة</div>
+        </div>
+      </div>
+
+      <div class="div-switcher" id="div-switcher">
+        <button class="div-pill active" data-div="totos_corporate">
+          <span>🏢 Totos Group (الشركة الأم)</span>
+          <span class="badge b-green">نشط</span>
+        </button>
+        <button class="div-pill" data-div="totos_amazon_store">
+          <span>📦 Totos Amazon Store</span>
+          <span class="badge b-orange">نشط</span>
+        </button>
+        <button class="div-pill" disabled>
+          <span>🛵 Totos Scooter</span>
+          <span class="badge">المرحلة 2</span>
+        </button>
+        <button class="div-pill" disabled>
+          <span>🏘️ Totos Property</span>
+          <span class="badge">المرحلة 2</span>
+        </button>
+        <button class="div-pill" disabled>
+          <span>🏡 Totos Lodge</span>
+          <span class="badge">المرحلة 2</span>
+        </button>
+      </div>
+
+      <div class="nav-group-label" id="nav-group-label">القائمة الرئيسية</div>
+      <nav class="nav-list" id="nav-list"></nav>
+
+      <div style="margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
+        <div id="user-chip" style="font-size:12.5px; color:var(--muted);">غير مسجّل الدخول</div>
+        <button class="btn btn-primary" id="btn-auth-action">تسجيل الدخول بحساب Google</button>
+        <a id="open-browser-signin" class="btn" style="display:none; justify-content:center;" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" id="btn-menu" aria-label="القائمة">☰</button>
+          <h1 class="topbar-title" id="page-title">لوحة التحكم الرئيسية</h1>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-sm" id="btn-lang">EN</button>
+          <button class="btn btn-sm" id="btn-theme">🌙</button>
+          <button class="btn btn-sm btn-primary" id="btn-refresh">↻ تحديث</button>
+        </div>
+      </header>
+
+      <main class="content" id="app-content">
+        <div class="hero-banner">
+          <div>
+            <h2>مرحباً بك في منصة Totos Group</h2>
+            <p>إدارة موحّدة للشركة الأم (الموارد البشرية، الصلاحيات، سجل التدقيق) وقطاع Totos Amazon Store (الطلبات، فريق المشتريات، العهدة، الاستلام، المخزن، ونظام الإدارة 2027).</p>
+          </div>
+          <button class="btn btn-primary" id="btn-hero-signin">تسجيل الدخول بحساب Google</button>
+        </div>
+        <div class="kpi-grid" id="public-preview-kpis">
+          <div class="kpi-card"><div class="kpi-label">الشركة الأم</div><div class="kpi-val en">HR & RBAC</div></div>
+          <div class="kpi-card"><div class="kpi-label">متجر أمازون</div><div class="kpi-val en">Ops & 2027</div></div>
+          <div class="kpi-card"><div class="kpi-label">الملفات والمستندات</div><div class="kpi-val en">PRIVATE</div></div>
+          <div class="kpi-card"><div class="kpi-label">القطاعات القادمة</div><div class="kpi-val en">3</div></div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-box" id="modal-box"></div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="/app.bundle.js"></script>
+</body>
+</html>
