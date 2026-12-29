@@ -405,29 +405,37 @@ export async function resolveUserProfile(decoded) {
 }
 
 export async function requireAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'يجب تسجيل الدخول أولاً.' });
+  }
+  let decoded;
   try {
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (!token) {
-      return res.status(401).json({ success: false, error: 'يجب تسجيل الدخول أولاً.' });
-    }
-    const decoded = await authAdmin.verifyIdToken(token, true);
-    if (decoded.firebase?.sign_in_provider !== 'google.com' || decoded.email_verified !== true) {
-      return res.status(403).json({ success: false, error: 'يجب استخدام حساب Google موثّق.' });
-    }
-    const profile = await resolveUserProfile(decoded);
-    if (profile.status === 'suspended') {
-      return res.status(403).json({ success: false, error: 'هذا الحساب موقوف حالياً.' });
-    }
-    if (profile.status !== 'active') {
-      return res.status(403).json({
-        success: false,
-        error: 'حسابك بانتظار موافقة الإدارة وتفعيل الصلاحيات.',
-      });
-    }
-    req.user = profile;
-    next();
-  } catch (_err) {
+    decoded = await authAdmin.verifyIdToken(token);
+  } catch (err) {
+    console.warn('[requireAuth] verifyIdToken failed:', err?.code || err?.message);
     return res.status(401).json({ success: false, error: 'جلسة الدخول غير صالحة أو منتهية.' });
   }
+  if (decoded.firebase?.sign_in_provider !== 'google.com' || decoded.email_verified !== true) {
+    return res.status(403).json({ success: false, error: 'يجب استخدام حساب Google موثّق.' });
+  }
+  let profile;
+  try {
+    profile = await resolveUserProfile(decoded);
+  } catch (err) {
+    console.error('[requireAuth] resolveUserProfile failed:', err?.code || err?.message);
+    return res.status(500).json({ success: false, error: 'حدث خطأ مؤقت أثناء تحميل ملف المستخدم.' });
+  }
+  if (profile.status === 'suspended') {
+    return res.status(403).json({ success: false, error: 'هذا الحساب موقوف حالياً.' });
+  }
+  if (profile.status !== 'active') {
+    return res.status(403).json({
+      success: false,
+      error: 'حسابك بانتظار موافقة الإدارة وتفعيل الصلاحيات.',
+    });
+  }
+  req.user = profile;
+  next();
 }
