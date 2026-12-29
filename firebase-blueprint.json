@@ -1,5 +1,16 @@
 {
   "entities": {
+    "SystemBootstrap": {
+      "title": "System Bootstrap Sentinel",
+      "description": "Server-only sentinel record preventing concurrent first-admin bootstrapping",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 200 },
+        "initializedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["adminUid", "adminEmail", "initializedAt"]
+    },
     "UserProfile": {
       "title": "User Profile",
       "description": "Authenticated platform user with team role and granular permissions",
@@ -50,7 +61,9 @@
         "fixedAllowances": { "type": "number" },
         "payMethod": { "type": "string", "maxLength": 40 },
         "annualLeaveQuota": { "type": "number" },
-        "casualLeaveQuota": { "type": "number" }
+        "casualLeaveQuota": { "type": "number" },
+        "idDocFileId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["empCode", "fullName", "division", "status"]
     },
@@ -66,7 +79,10 @@
         "endDate": { "type": "string", "maxLength": 20 },
         "days": { "type": "number" },
         "reason": { "type": "string", "maxLength": 400 },
-        "status": { "type": "string", "maxLength": 30 }
+        "status": { "type": "string", "maxLength": 30 },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["ownerUid", "empName", "leaveType", "startDate", "status"]
     },
@@ -84,7 +100,8 @@
         "bonuses": { "type": "number" },
         "deductions": { "type": "number" },
         "netSalary": { "type": "number" },
-        "status": { "type": "string", "maxLength": 30 }
+        "status": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["month", "empCode", "empName", "entryType", "netSalary", "status"]
     },
@@ -98,7 +115,8 @@
         "assetType": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 300 },
         "handoverDate": { "type": "string", "maxLength": 20 },
-        "status": { "type": "string", "maxLength": 30 }
+        "status": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["empCode", "empName", "assetType", "status"]
     },
@@ -116,7 +134,9 @@
         "status": { "type": "string", "maxLength": 40 },
         "opsNotes": { "type": "string", "maxLength": 400 },
         "preferredStore": { "type": "string", "maxLength": 100 },
-        "imageUrl": { "type": "string", "maxLength": 400 }
+        "imageUrl": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["orderId", "asin", "productName", "qty", "status"]
     },
@@ -128,11 +148,17 @@
         "custodyCode": { "type": "string", "maxLength": 40 },
         "officerName": { "type": "string", "maxLength": 120 },
         "cashReceived": { "type": "number" },
+        "addedAmount": { "type": "number" },
+        "carryover": { "type": "number" },
         "totalSpent": { "type": "number" },
         "remainingBalance": { "type": "number" },
         "paymentMethod": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
         "status": { "type": "string", "maxLength": 40 },
-        "proofFileId": { "type": "string", "maxLength": 120 }
+        "proofFileId": { "type": "string", "maxLength": 128 },
+        "expenses": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["custodyCode", "cashReceived", "status"]
     },
@@ -149,7 +175,8 @@
         "shelf": { "type": "string", "maxLength": 30 },
         "stock": { "type": "number" },
         "reorderLevel": { "type": "number" },
-        "status": { "type": "string", "maxLength": 30 }
+        "status": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["sku", "nameAr", "stock", "status"]
     },
@@ -164,17 +191,305 @@
         "title": { "type": "string", "maxLength": 240 },
         "date": { "type": "string", "maxLength": 20 },
         "status": { "type": "string", "maxLength": 40 },
+        "priority": { "type": "string", "maxLength": 20 },
         "assignedTo": { "type": "string", "maxLength": 100 },
         "note": { "type": "string", "maxLength": 500 },
         "refundReason": { "type": "string", "maxLength": 120 },
         "otp": { "type": "string", "maxLength": 20 },
-        "confirmed": { "type": "boolean" }
+        "confirmed": { "type": "boolean" },
+        "itemCost": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "ordersScanned": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["tab", "status"]
     },
+    "ScooterVehicle": {
+      "title": "Scooter Fleet Vehicle",
+      "description": "Scooter master record with odometer, oil tracking, and private license/insurance references",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 30 },
+        "plateNumber": { "type": "string", "maxLength": 40 },
+        "model": { "type": "string", "maxLength": 100 },
+        "year": { "type": "string", "maxLength": 10 },
+        "color": { "type": "string", "maxLength": 40 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 30 },
+        "currentOdometer": { "type": "number" },
+        "oilIntervalKm": { "type": "number" },
+        "lastOilOdometer": { "type": "number" },
+        "lastOilDate": { "type": "string", "maxLength": 20 },
+        "fuelType": { "type": "string", "maxLength": 30 },
+        "licenseNumber": { "type": "string", "maxLength": 60 },
+        "licenseExpiry": { "type": "string", "maxLength": 20 },
+        "insuranceExpiry": { "type": "string", "maxLength": 20 },
+        "driverLicenseNo": { "type": "string", "maxLength": 60 },
+        "driverLicenseExpiry": { "type": "string", "maxLength": 20 },
+        "licenseFileId": { "type": "string", "maxLength": 128 },
+        "insuranceFileId": { "type": "string", "maxLength": 128 },
+        "driverLicenseFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["code", "model", "status", "currentOdometer"]
+    },
+    "ScooterFuelLog": {
+      "title": "Scooter Fuel Log",
+      "description": "Fueling log with auto distance, liters, tip, km/L, cost/km, and private receipt reference",
+      "type": "object",
+      "properties": {
+        "scooterCode": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "maxLength": 20 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "station": { "type": "string", "maxLength": 80 },
+        "fuelType": { "type": "string", "maxLength": 30 },
+        "prevOdometer": { "type": "number" },
+        "odometer": { "type": "number" },
+        "distance": { "type": "number" },
+        "meterCost": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "tip": { "type": "number" },
+        "pricePerLiter": { "type": "number" },
+        "liters": { "type": "number" },
+        "kmPerLiter": { "type": "number" },
+        "costPerKm": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["scooterCode", "date", "odometer", "meterCost", "paidAmount", "paymentMethod"]
+    },
+    "ScooterMaintenanceLog": {
+      "title": "Scooter Maintenance Log",
+      "description": "Maintenance and oil change record synchronized with fleet odometer and oil intervals",
+      "type": "object",
+      "properties": {
+        "scooterCode": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 60 },
+        "isOilChange": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 400 },
+        "workshop": { "type": "string", "maxLength": 120 },
+        "odometer": { "type": "number" },
+        "partsCost": { "type": "number" },
+        "laborCost": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["scooterCode", "date", "category", "totalCost", "paymentMethod"]
+    },
+    "ScooterExpense": {
+      "title": "Scooter Expense",
+      "description": "Other scooter operational expense entry with private receipt reference",
+      "type": "object",
+      "properties": {
+        "scooterCode": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 400 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["scooterCode", "date", "category", "amount", "paymentMethod"]
+    },
+    "ScooterPart": {
+      "title": "Scooter Spare Part",
+      "description": "Spare parts catalog item with stock and reorder threshold",
+      "type": "object",
+      "properties": {
+        "partCode": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 60 },
+        "compatibleModel": { "type": "string", "maxLength": 100 },
+        "unitPrice": { "type": "number" },
+        "qty": { "type": "number" },
+        "minQty": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["partCode", "name", "qty", "minQty"]
+    },
+    "ScooterSettings": {
+      "title": "Scooter Settings",
+      "description": "Fleet configuration for fuel prices, oil intervals, stations, and categories",
+      "type": "object",
+      "properties": {
+        "fuelPrices": { "type": "object" },
+        "defaultOilIntervalKm": { "type": "number" },
+        "licenseAlertDays": { "type": "number" },
+        "stations": { "type": "array" },
+        "maintenanceCategories": { "type": "array" },
+        "expenseCategories": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["fuelPrices", "defaultOilIntervalKm", "licenseAlertDays"]
+    },
+    "PropertyUnit": {
+      "title": "Property Unit",
+      "description": "Real estate property unit master record",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 140 },
+        "propertyType": { "type": "string", "maxLength": 50 },
+        "address": { "type": "string", "maxLength": 240 },
+        "areaSqm": { "type": "number" },
+        "floor": { "type": "string", "maxLength": 20 },
+        "rooms": { "type": "number" },
+        "status": { "type": "string", "maxLength": 30 },
+        "expectedRent": { "type": "number" },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "name", "status"]
+    },
+    "PropertyContract": {
+      "title": "Property Contract",
+      "description": "Tenant lease contract synchronized with unit occupancy and private contract/ID files",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "tenantName": { "type": "string", "maxLength": 140 },
+        "tenantPhone": { "type": "string", "maxLength": 40 },
+        "tenantNationalId": { "type": "string", "maxLength": 40 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "monthlyRent": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "annualIncreasePct": { "type": "number" },
+        "paymentDay": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 30 },
+        "contractFileId": { "type": "string", "maxLength": 128 },
+        "tenantIdFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "tenantName", "startDate", "monthlyRent", "paymentMethod", "status"]
+    },
+    "PropertyRent": {
+      "title": "Property Rent Payment",
+      "description": "Monthly rent billing and payment tracking record with private receipt",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "contractId": { "type": "string", "maxLength": 80 },
+        "tenantName": { "type": "string", "maxLength": 140 },
+        "month": { "type": "string", "maxLength": 10 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "amountDue": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balance": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 30 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "month", "amountDue", "amountPaid", "balance", "paymentMethod", "status"]
+    },
+    "PropertyDocument": {
+      "title": "Property Private Document",
+      "description": "Metadata pointing to a strictly PRIVATE document in private_files",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "contractId": { "type": "string", "maxLength": 80 },
+        "docType": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 160 },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "fileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "uploadedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "docType", "fileId"]
+    },
+    "LodgeUnit": {
+      "title": "Lodge Unit",
+      "description": "Hospitality unit with capacity, nightly rate, and housekeeping readiness status",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 140 },
+        "unitType": { "type": "string", "maxLength": 60 },
+        "capacity": { "type": "number" },
+        "nightlyRate": { "type": "number" },
+        "readinessStatus": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "name", "capacity", "nightlyRate", "readinessStatus"]
+    },
+    "LodgeBooking": {
+      "title": "Lodge Booking",
+      "description": "Guest booking record with overlap check, readiness sync, and private ID/receipt files",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "guestName": { "type": "string", "maxLength": 140 },
+        "guestPhone": { "type": "string", "maxLength": 40 },
+        "guestsCount": { "type": "number" },
+        "source": { "type": "string", "maxLength": 60 },
+        "checkIn": { "type": "string", "maxLength": 20 },
+        "checkOut": { "type": "string", "maxLength": 20 },
+        "nights": { "type": "number" },
+        "nightlyRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 30 },
+        "guestIdFileId": { "type": "string", "maxLength": 128 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "checkedInAt": { "type": "string", "maxLength": 40 },
+        "checkedOutAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "guestName", "checkIn", "checkOut", "totalAmount", "paymentMethod", "status"]
+    },
+    "LodgeExpense": {
+      "title": "Lodge Operating Expense",
+      "description": "Operating expense record for Totos Lodge with private receipt reference",
+      "type": "object",
+      "properties": {
+        "unitCode": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 400 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "receiptFileId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["unitCode", "date", "category", "amount", "paymentMethod"]
+    },
     "PrivateFile": {
       "title": "Private Authorized File",
-      "description": "Server-only private receipt or HR/ID document served exclusively via authorized API",
+      "description": "Server-only private receipt, license, contract, ID, or HR/Property/Lodge document served exclusively via authorized API",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128 },
@@ -182,12 +497,14 @@
         "requiredPerm": { "type": "string", "maxLength": 40 },
         "fileName": { "type": "string", "maxLength": 160 },
         "mimeType": { "type": "string", "maxLength": 60 },
-        "dataUrl": { "type": "string", "maxLength": 900000 }
+        "dataUrl": { "type": "string", "maxLength": 900000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["ownerUid", "division", "requiredPerm", "mimeType", "dataUrl"]
     }
   },
   "firestore": {
+    "/_system/{docId}": { "schema": "SystemBootstrap", "description": "Server-only system bootstrap sentinel" },
     "/users/{uid}": { "schema": "UserProfile", "description": "User profiles and RBAC permissions" },
     "/audit_logs/{logId}": { "schema": "AuditLog", "description": "Server-written corporate audit trail" },
     "/hr_employees/{empId}": { "schema": "HrEmployee", "description": "Corporate HR employee master records" },
@@ -198,6 +515,19 @@
     "/amazon_custody/{custodyId}": { "schema": "AmazonCustody", "description": "Procurement petty cash shifts and expenses" },
     "/amazon_warehouse/{skuId}": { "schema": "WarehouseProduct", "description": "Warehouse inventory master products" },
     "/amazon_mgmt2027/{recordId}": { "schema": "Mgmt2027Record", "description": "Management 2027 PickUp, Returns, Safe-T, Deduction, Tasks, and Products" },
-    "/private_files/{fileId}": { "schema": "PrivateFile", "description": "Server-only private receipts and employee documents" }
+    "/scooter_fleet/{scooterCode}": { "schema": "ScooterVehicle", "description": "Isolated Totos Scooter fleet master records" },
+    "/scooter_fuel/{fuelId}": { "schema": "ScooterFuelLog", "description": "Isolated Totos Scooter fuel consumption logs" },
+    "/scooter_maintenance/{maintId}": { "schema": "ScooterMaintenanceLog", "description": "Isolated Totos Scooter maintenance and oil change logs" },
+    "/scooter_expenses/{expenseId}": { "schema": "ScooterExpense", "description": "Isolated Totos Scooter other operational expenses" },
+    "/scooter_parts/{partId}": { "schema": "ScooterPart", "description": "Isolated Totos Scooter spare parts catalog" },
+    "/scooter_settings/{settingId}": { "schema": "ScooterSettings", "description": "Isolated Totos Scooter fleet settings" },
+    "/property_units/{unitCode}": { "schema": "PropertyUnit", "description": "Isolated Totos Property real estate units" },
+    "/property_contracts/{contractId}": { "schema": "PropertyContract", "description": "Isolated Totos Property tenant lease contracts" },
+    "/property_rents/{rentId}": { "schema": "PropertyRent", "description": "Isolated Totos Property monthly rent payments" },
+    "/property_documents/{docId}": { "schema": "PropertyDocument", "description": "Isolated Totos Property private document metadata" },
+    "/lodge_units/{unitCode}": { "schema": "LodgeUnit", "description": "Isolated Totos Lodge hospitality units and readiness" },
+    "/lodge_bookings/{bookingId}": { "schema": "LodgeBooking", "description": "Isolated Totos Lodge guest bookings" },
+    "/lodge_expenses/{expenseId}": { "schema": "LodgeExpense", "description": "Isolated Totos Lodge operating expenses" },
+    "/private_files/{fileId}": { "schema": "PrivateFile", "description": "Server-only private receipts, licenses, contracts, and documents" }
   }
 }

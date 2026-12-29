@@ -1,20 +1,233 @@
 rules_version = '2';
 
-// Assumed Data Model (Totos Group Cloud Platform — Backend-Authoritative Architecture):
-//   - Collection users/{uid}: { uid: string, email: string, name: string, team: string, division: string, status: string, phone: string, permissions: map, updatedAt: string } (created & updated exclusively by server.js via firebase-admin)
-//   - Collection audit_logs/{logId}: immutable corporate audit events (server-only)
-//   - Collection hr_employees/{empId}: corporate HR employee master records (server-only)
-//   - Collection hr_leaves/{leaveId}: employee leave requests (server-only)
-//   - Collection hr_payroll/{entryId}: monthly payroll, advances, and deductions (server-only)
-//   - Collection hr_assets/{assetId}: company assets assigned to employees (server-only)
-//   - Collection amazon_orders/{orderDocId}: Amazon Egypt orders & fulfillment states (server-only)
-//   - Collection amazon_custody/{custodyId}: procurement petty cash shifts & expenses (server-only)
-//   - Collection amazon_warehouse/{skuId}: warehouse master products & stock (server-only)
-//   - Collection amazon_mgmt2027/{recordId}: PickUp, Returns, Safe-T, Deduction, Task Calendar, Products (server-only)
-//   - Collection private_files/{fileId}: private receipts, IDs, licenses, and HR documents (server-only via /api/files/:id)
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
 //
-// Access Matrix:
-//   - /users/{uid}: get = owner only (request.auth.uid == uid); list/create/update/delete = server-only (false)
+// Totos Group Cloud Platform — Backend-Authoritative Architecture
+// Browser client ONLY calls getDocFromServer(doc(db, 'users', fbUser.uid))
+// on sign-in (src/client/core/api.js). ALL writes and ALL reads across
+// every other collection happen exclusively via firebase-admin inside
+// authenticated Express /api/* routes (src/server/*), which enforce RBAC,
+// schema validation, field bounds, transactions, and audit logging.
+// Because client-side writes are denied on all collections, no client-side
+// create/update domain validator functions are required or invoked.
+//
+// System & Core Collections (12):
+//   - Collection _system/{docId}:
+//       { adminUid: string (req, <=128), adminEmail: string (req, <=200),
+//         initializedAt: string (req, <=40) }
+//       Server-only sentinel record preventing concurrent first-admin bootstrapping.
+//   - Collection users/{uid}:
+//       { uid: string (req, <=128), email: string (req, <=200),
+//         name: string (req, <=120), team: string (req, <=40),
+//         division: string (opt, <=60), status: string (req, <=20),
+//         phone: string (opt, <=40), permissions: map (opt),
+//         updatedAt: string (opt, <=40) }
+//       Created and updated exclusively by server via firebase-admin.
+//   - Collection audit_logs/{logId}:
+//       { action: string (req, <=80), division: string (req, <=60),
+//         actorUid: string (req, <=128), actorEmail: string (opt, <=200),
+//         actorName: string (opt, <=120), summary: string (req, <=500),
+//         createdAt: string (req, <=40) }
+//       Immutable corporate audit trail (server-only).
+//   - Collection hr_employees/{empId}:
+//       { empCode: string (req, <=30), fullName: string (req, <=140),
+//         email: string (opt, <=200), phone: string (opt, <=40),
+//         division: string (req, <=60), jobTitle: string (opt, <=100),
+//         hireDate: string (opt, <=20), probationEnd: string (opt, <=20),
+//         status: string (req, <=30), baseSalary: number (opt),
+//         fixedAllowances: number (opt), payMethod: string (opt, <=40),
+//         annualLeaveQuota: number (opt), casualLeaveQuota: number (opt),
+//         idDocFileId: string (opt, <=128), updatedAt: string (opt, <=40) }
+//       Corporate HR employee master records (server-only).
+//   - Collection hr_leaves/{leaveId}:
+//       { ownerUid: string (req, <=128), empName: string (req, <=140),
+//         leaveType: string (req, <=40), startDate: string (req, <=20),
+//         endDate: string (opt, <=20), days: number (opt),
+//         reason: string (opt, <=400), status: string (req, <=30),
+//         reviewedBy: string (opt, <=120), createdAt: string (opt, <=40),
+//         updatedAt: string (opt, <=40) }
+//       Employee leave and attendance requests (server-only).
+//   - Collection hr_payroll/{entryId}:
+//       { month: string (req, <=10), empCode: string (req, <=30),
+//         empName: string (req, <=140), entryType: string (req, <=20),
+//         baseSalary: number (opt), allowances: number (opt),
+//         bonuses: number (opt), deductions: number (opt),
+//         netSalary: number (req), status: string (req, <=30),
+//         createdAt: string (opt, <=40) }
+//       Monthly payroll, advances, deductions, and bonuses (server-only).
+//   - Collection hr_assets/{assetId}:
+//       { empCode: string (req, <=30), empName: string (req, <=140),
+//         assetType: string (req, <=80), description: string (opt, <=300),
+//         handoverDate: string (opt, <=20), status: string (req, <=30),
+//         updatedAt: string (opt, <=40) }
+//       Company assets assigned to employees (server-only).
+//   - Collection amazon_orders/{orderDocId}:
+//       { orderId: string (req, <=40), asin: string (req, <=20),
+//         productName: string (req, <=240), qty: number (req),
+//         purchasedQty: number (opt), shipBy: string (opt, <=20),
+//         status: string (req, <=40), opsNotes: string (opt, <=400),
+//         preferredStore: string (opt, <=100), imageUrl: string (opt, <=400),
+//         createdAt: string (opt, <=40), updatedAt: string (opt, <=40) }
+//       Amazon Egypt orders and fulfillment states (server-only).
+//   - Collection amazon_custody/{custodyId}:
+//       { custodyCode: string (req, <=40), officerName: string (opt, <=120),
+//         cashReceived: number (req), addedAmount: number (opt),
+//         carryover: number (opt), totalSpent: number (opt),
+//         remainingBalance: number (opt), paymentMethod: string (opt, <=40),
+//         notes: string (opt, <=300), status: string (req, <=40),
+//         proofFileId: string (opt, <=128), expenses: list (opt),
+//         createdAt: string (opt, <=40), closedAt: string (opt, <=40) }
+//       Procurement petty cash shifts and expenses (server-only).
+//   - Collection amazon_warehouse/{skuId}:
+//       { sku: string (req, <=60), nameAr: string (req, <=200),
+//         nameEn: string (opt, <=200), barcode: string (opt, <=60),
+//         asin: string (opt, <=20), shelf: string (opt, <=30),
+//         stock: number (req), reorderLevel: number (opt),
+//         status: string (req, <=30), updatedAt: string (opt, <=40) }
+//       Warehouse master products and live stock (server-only).
+//   - Collection amazon_mgmt2027/{recordId}:
+//       { tab: string (req, <=30), orderId: string (opt, <=40),
+//         claimId: string (opt, <=40), title: string (opt, <=240),
+//         date: string (opt, <=20), status: string (req, <=40),
+//         priority: string (opt, <=20), assignedTo: string (opt, <=100),
+//         note: string (opt, <=500), refundReason: string (opt, <=120),
+//         otp: string (opt, <=20), confirmed: boolean (opt),
+//         itemCost: number (opt), sellingPrice: number (opt),
+//         ordersScanned: list (opt), updatedAt: string (opt, <=40) }
+//       PickUp, Returns, Safe-T, Deduction, Task Calendar, Products (server-only).
+//   - Collection private_files/{fileId}:
+//       { ownerUid: string (req, <=128), division: string (req, <=60),
+//         requiredPerm: string (req, <=40), fileName: string (opt, <=160),
+//         mimeType: string (req, <=60), dataUrl: string (req, <=900000),
+//         createdAt: string (opt, <=40) }
+//       Private receipts, IDs, licenses, contracts, and documents (server-only via /api/files/:id).
+//
+// Phase 2 Collections (13):
+//   - Collection scooter_fleet/{scooterCode}:
+//       { code: string (req, <=30), plateNumber: string (opt, <=40),
+//         model: string (req, <=100), year: string (opt, <=10),
+//         color: string (opt, <=40), driverName: string (opt, <=120),
+//         status: string (req, <=30), currentOdometer: number (req),
+//         oilIntervalKm: number (opt), lastOilOdometer: number (opt),
+//         lastOilDate: string (opt, <=20), fuelType: string (opt, <=30),
+//         licenseNumber: string (opt, <=60), licenseExpiry: string (opt, <=20),
+//         insuranceExpiry: string (opt, <=20), driverLicenseNo: string (opt, <=60),
+//         driverLicenseExpiry: string (opt, <=20), licenseFileId: string (opt, <=128),
+//         insuranceFileId: string (opt, <=128), driverLicenseFileId: string (opt, <=128),
+//         notes: string (opt, <=500), updatedAt: string (opt, <=40) }
+//       Isolated Totos Scooter fleet master records (server-only).
+//   - Collection scooter_fuel/{fuelId}:
+//       { scooterCode: string (req, <=30), date: string (req, <=20),
+//         driverName: string (opt, <=120), station: string (opt, <=80),
+//         fuelType: string (opt, <=30), prevOdometer: number (opt),
+//         odometer: number (req), distance: number (opt),
+//         meterCost: number (req), paidAmount: number (req),
+//         tip: number (opt), pricePerLiter: number (opt),
+//         liters: number (opt), kmPerLiter: number (opt),
+//         costPerKm: number (opt), paymentMethod: string (req, <=40),
+//         receiptFileId: string (opt, <=128), notes: string (opt, <=400),
+//         createdBy: string (opt, <=120), createdAt: string (opt, <=40) }
+//       Isolated Totos Scooter fuel consumption logs (server-only).
+//   - Collection scooter_maintenance/{maintId}:
+//       { scooterCode: string (req, <=30), date: string (req, <=20),
+//         category: string (req, <=60), isOilChange: boolean (opt),
+//         description: string (opt, <=400), workshop: string (opt, <=120),
+//         odometer: number (opt), partsCost: number (opt),
+//         laborCost: number (opt), totalCost: number (req),
+//         paymentMethod: string (req, <=40), receiptFileId: string (opt, <=128),
+//         notes: string (opt, <=400), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40) }
+//       Isolated Totos Scooter maintenance and oil change logs (server-only).
+//   - Collection scooter_expenses/{expenseId}:
+//       { scooterCode: string (req, <=30), date: string (req, <=20),
+//         category: string (req, <=60), description: string (opt, <=400),
+//         amount: number (req), paymentMethod: string (req, <=40),
+//         receiptFileId: string (opt, <=128), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40) }
+//       Isolated Totos Scooter other operational expenses (server-only).
+//   - Collection scooter_parts/{partId}:
+//       { partCode: string (req, <=40), name: string (req, <=140),
+//         category: string (opt, <=60), compatibleModel: string (opt, <=100),
+//         unitPrice: number (opt), qty: number (req),
+//         minQty: number (req), supplier: string (opt, <=120),
+//         notes: string (opt, <=300), updatedAt: string (opt, <=40) }
+//       Isolated Totos Scooter spare parts catalog (server-only).
+//   - Collection scooter_settings/{settingId}:
+//       { fuelPrices: map (req), defaultOilIntervalKm: number (req),
+//         licenseAlertDays: number (req), stations: list (opt),
+//         maintenanceCategories: list (opt), expenseCategories: list (opt),
+//         updatedBy: string (opt, <=120), updatedAt: string (opt, <=40) }
+//       Isolated Totos Scooter fleet configuration (server-only).
+//   - Collection property_units/{unitCode}:
+//       { unitCode: string (req, <=30), name: string (req, <=140),
+//         propertyType: string (opt, <=50), address: string (opt, <=240),
+//         areaSqm: number (opt), floor: string (opt, <=20),
+//         rooms: number (opt), status: string (req, <=30),
+//         expectedRent: number (opt), ownerName: string (opt, <=120),
+//         notes: string (opt, <=500), updatedAt: string (opt, <=40) }
+//       Isolated Totos Property real estate unit master records (server-only).
+//   - Collection property_contracts/{contractId}:
+//       { unitCode: string (req, <=30), tenantName: string (req, <=140),
+//         tenantPhone: string (opt, <=40), tenantNationalId: string (opt, <=40),
+//         startDate: string (req, <=20), endDate: string (opt, <=20),
+//         monthlyRent: number (req), depositAmount: number (opt),
+//         annualIncreasePct: number (opt), paymentDay: number (opt),
+//         paymentMethod: string (req, <=40), status: string (req, <=30),
+//         contractFileId: string (opt, <=128), tenantIdFileId: string (opt, <=128),
+//         notes: string (opt, <=500), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40), updatedAt: string (opt, <=40) }
+//       Isolated Totos Property tenant lease contracts (server-only).
+//   - Collection property_rents/{rentId}:
+//       { unitCode: string (req, <=30), contractId: string (opt, <=80),
+//         tenantName: string (opt, <=140), month: string (req, <=10),
+//         dueDate: string (opt, <=20), paidDate: string (opt, <=20),
+//         amountDue: number (req), amountPaid: number (req),
+//         balance: number (req), paymentMethod: string (req, <=40),
+//         status: string (req, <=30), receiptFileId: string (opt, <=128),
+//         notes: string (opt, <=400), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40), updatedAt: string (opt, <=40) }
+//       Isolated Totos Property monthly rent payments (server-only).
+//   - Collection property_documents/{docId}:
+//       { unitCode: string (opt, <=30), contractId: string (opt, <=80),
+//         docType: string (req, <=60), title: string (req, <=160),
+//         issueDate: string (opt, <=20), expiryDate: string (opt, <=20),
+//         fileId: string (req, <=128), notes: string (opt, <=400),
+//         uploadedBy: string (opt, <=120), createdAt: string (opt, <=40) }
+//       Isolated Totos Property private document metadata (server-only).
+//   - Collection lodge_units/{unitCode}:
+//       { unitCode: string (req, <=30), name: string (req, <=140),
+//         unitType: string (opt, <=60), capacity: number (req),
+//         nightlyRate: number (req), readinessStatus: string (req, <=30),
+//         notes: string (opt, <=400), updatedAt: string (opt, <=40) }
+//       Isolated Totos Lodge hospitality units and readiness (server-only).
+//   - Collection lodge_bookings/{bookingId}:
+//       { unitCode: string (req, <=30), guestName: string (req, <=140),
+//         guestPhone: string (opt, <=40), guestsCount: number (opt),
+//         source: string (opt, <=60), checkIn: string (req, <=20),
+//         checkOut: string (req, <=20), nights: number (opt),
+//         nightlyRate: number (opt), totalAmount: number (req),
+//         paidAmount: number (opt), remainingAmount: number (opt),
+//         paymentMethod: string (req, <=40), status: string (req, <=30),
+//         guestIdFileId: string (opt, <=128), receiptFileId: string (opt, <=128),
+//         notes: string (opt, <=400), checkedInAt: string (opt, <=40),
+//         checkedOutAt: string (opt, <=40), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40), updatedAt: string (opt, <=40) }
+//       Isolated Totos Lodge guest bookings (server-only).
+//   - Collection lodge_expenses/{expenseId}:
+//       { unitCode: string (req, <=30), date: string (req, <=20),
+//         category: string (req, <=60), description: string (opt, <=400),
+//         amount: number (req), paymentMethod: string (req, <=40),
+//         receiptFileId: string (opt, <=128), createdBy: string (opt, <=120),
+//         createdAt: string (opt, <=40) }
+//       Isolated Totos Lodge operating expenses (server-only).
+//
+// ===============================================================
+// Access Matrix (All 25 Collections)
+// ===============================================================
+//   - /_system/{docId}: read/write = server-only (false)
+//   - /users/{uid}: get = verified non-anonymous owner only (isOwner(uid)); list/create/update/delete = server-only (false)
 //   - /audit_logs/{logId}: read/write = server-only (false)
 //   - /hr_employees/{empId}: read/write = server-only (false)
 //   - /hr_leaves/{leaveId}: read/write = server-only (false)
@@ -24,23 +237,55 @@ rules_version = '2';
 //   - /amazon_custody/{custodyId}: read/write = server-only (false)
 //   - /amazon_warehouse/{skuId}: read/write = server-only (false)
 //   - /amazon_mgmt2027/{recordId}: read/write = server-only (false)
+//   - /scooter_fleet/{scooterCode}: read/write = server-only (false)
+//   - /scooter_fuel/{fuelId}: read/write = server-only (false)
+//   - /scooter_maintenance/{maintId}: read/write = server-only (false)
+//   - /scooter_expenses/{expenseId}: read/write = server-only (false)
+//   - /scooter_parts/{partId}: read/write = server-only (false)
+//   - /scooter_settings/{settingId}: read/write = server-only (false)
+//   - /property_units/{unitCode}: read/write = server-only (false)
+//   - /property_contracts/{contractId}: read/write = server-only (false)
+//   - /property_rents/{rentId}: read/write = server-only (false)
+//   - /property_documents/{docId}: read/write = server-only (false)
+//   - /lodge_units/{unitCode}: read/write = server-only (false)
+//   - /lodge_bookings/{bookingId}: read/write = server-only (false)
+//   - /lodge_expenses/{expenseId}: read/write = server-only (false)
 //   - /private_files/{fileId}: read/write = server-only (false)
+//   - /{document=**}: read/write = default deny (false)
+// ===============================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Check if the caller has a verified Firebase Auth context
     function isAuthenticated() {
       return request.auth != null;
     }
 
+    // Check if the caller owns the targeted user document by UID with a verified non-anonymous token
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAuthenticated()
+        && request.auth.uid == userId
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase is map
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider is string
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
     }
 
+    // System bootstrap sentinel (server-only via firebase-admin)
+    match /_system/{docId} {
+      allow read, write: if false;
+    }
+
+    // Authenticated verified non-anonymous user may only fetch their own profile; no list or client writes
     match /users/{uid} {
       allow get: if isOwner(uid);
       allow list, create, update, delete: if false;
     }
 
+    // Corporate & HR collections (server-only via firebase-admin)
     match /audit_logs/{logId} {
       allow read, write: if false;
     }
@@ -61,6 +306,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Totos Amazon Store collections (server-only via firebase-admin)
     match /amazon_orders/{orderDocId} {
       allow read, write: if false;
     }
@@ -77,10 +323,67 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Phase 2 — Totos Scooter collections (server-only via firebase-admin)
+    match /scooter_fleet/{scooterCode} {
+      allow read, write: if false;
+    }
+
+    match /scooter_fuel/{fuelId} {
+      allow read, write: if false;
+    }
+
+    match /scooter_maintenance/{maintId} {
+      allow read, write: if false;
+    }
+
+    match /scooter_expenses/{expenseId} {
+      allow read, write: if false;
+    }
+
+    match /scooter_parts/{partId} {
+      allow read, write: if false;
+    }
+
+    match /scooter_settings/{settingId} {
+      allow read, write: if false;
+    }
+
+    // Phase 2 — Totos Property collections (server-only via firebase-admin)
+    match /property_units/{unitCode} {
+      allow read, write: if false;
+    }
+
+    match /property_contracts/{contractId} {
+      allow read, write: if false;
+    }
+
+    match /property_rents/{rentId} {
+      allow read, write: if false;
+    }
+
+    match /property_documents/{docId} {
+      allow read, write: if false;
+    }
+
+    // Phase 2 — Totos Lodge collections (server-only via firebase-admin)
+    match /lodge_units/{unitCode} {
+      allow read, write: if false;
+    }
+
+    match /lodge_bookings/{bookingId} {
+      allow read, write: if false;
+    }
+
+    match /lodge_expenses/{expenseId} {
+      allow read, write: if false;
+    }
+
+    // Strictly private files served exclusively via authorized /api/files/:id route
     match /private_files/{fileId} {
       allow read, write: if false;
     }
 
+    // Trailing catch-all default deny for any unlisted path or subcollection
     match /{document=**} {
       allow read, write: if false;
     }
