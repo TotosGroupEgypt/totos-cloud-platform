@@ -1,4 +1,4 @@
-# CLOUD_HANDOFF.md — Totos Group Cloud Platform (Phase 2 Code & Rules Complete → Pending Cloud Run Redeploy)
+# CLOUD_HANDOFF.md — Totos Group Cloud Platform (Phase 2 — LIVE)
 
 > **Date:** 2026-12-29 UTC  
 > **Workspace Path:** `/home/antigravity/TotosGroupEgypt/totos-cloud-platform/`  
@@ -8,7 +8,7 @@
 ---
 
 ## 1. Live Google Cloud Infrastructure Status
-- **GCP Project ID:** `tuned-algebra-n3zd3` (**Standard GCP Project** — transitioned from Starter Tier at `2026-12-28T22:36:07Z` via `Projects.MoveProject`/`UpdateProject`; currently `billingEnabled: false`, **billing link required** before new Cloud Run source upload)
+- **GCP Project ID:** `tuned-algebra-n3zd3` (**Standard GCP Project**, `billingEnabled: true`)
 - **Account:** `mohamed.aly.othman@gmail.com`
 - **Canonical Region:** `europe-west2`
 - **Firestore Enterprise Database:** `totos-group-db` (`europe-west2`, realtime enabled, `--free-tier-limited`)
@@ -17,14 +17,12 @@
 - **Firestore Security Rules (Phase 2 — LIVE):** `firestore.rules` (25 collections, backend-authoritative via `firebase-admin`, owner-only `get` on `users/{uid}`, default-deny on all other collections including `private_files` and `_system/{docId}`), independently audited (**4/5**, 0 critical / 0 major) and **released live** to `cloud.firestore/totos-group-db`:
   - Active Ruleset: `projects/tuned-algebra-n3zd3/rulesets/99eaf562-5417-47f0-b05f-596a75f196da`
 - **Cloud Run Service:** `totos-group-platform` (`europe-west2`, Node.js 22 `--no-build`)
-  - **Currently Serving:** Phase 1 revision `totos-group-platform-00001-88w` (`Ready: True`) — **LIVE & unaffected**
-  - **Custom URL:** `https://totos-group-erp.cloud.run`
-  - **Default URLs:** `https://totos-group-platform-343072128866.europe-west2.run.app`, `https://totos-group-platform-y3wkmhkrna-nw.a.run.app`
+  - **Currently Serving (Phase 2 — LIVE):** Revision `totos-group-platform-00002-4dm` (`Ready: True`, 100% traffic)
+  - **Custom URL:** `https://totos-group-erp.cloud.run` (verified live — all 5 divisions `3/7/7/4/3`, 0 JS/CSP errors, 0 horizontal overflow on `1440×900` & `375×812`)
+  - **Default URLs:** `https://totos-group-platform-y3wkmhkrna-nw.a.run.app`, `https://totos-group-platform-343072128866.europe-west2.run.app`
 
-### Pending Cloud Run Redeploy (After Billing Is Linked)
-1. Link a billing account at: `https://console.cloud.google.com/billing/linkedaccount?project=tuned-algebra-n3zd3&utm_source=antigravity`
-2. Verify `gcloud billing projects describe tuned-algebra-n3zd3 --format="value(billingEnabled)" --quiet` returns `True`.
-3. Ensure lean production dependencies are installed (`bun install --production` — build-only `firebase` client SDK is in `devDependencies`, keeping `node_modules/` at ~`79M`), then redeploy Phase 2 to the existing service (omit Starter Tier `--max=1 --no-cpu-boost` caps on Standard project unless requested):
+### Redeploy Command Reference
+With lean production deps installed (`bun install --production`, `node_modules/` ~`79M`, build-only `firebase` client SDK in `devDependencies`):
 
 ```bash
 CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy totos-group-platform \
