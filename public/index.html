@@ -31,11 +31,8 @@
         </button>
       </div>
 
-      <div class="sb-section-label" id="div-group-label">القطاعات</div>
-      <div class="div-switcher" id="div-switcher"></div>
-
-      <div class="sb-section-label" id="nav-group-label">القائمة الرئيسية</div>
-      <nav class="nav-list" id="nav-list"></nav>
+      <div class="sb-section-label" id="nav-group-label">القطاعات والأقسام</div>
+      <nav class="nav-tree" id="nav-tree" aria-label="التنقل الرئيسي"></nav>
 
       <div class="sb-footer">
         <div class="user-card" id="user-card">
@@ -103,6 +100,17 @@
           </div>
         </div>
       </main>
+
+      <footer class="status-bar" id="status-bar" role="status" aria-live="polite">
+        <div class="sb-status-group">
+          <span class="status-pill status-live"><span class="status-dot"></span><span id="sb-conn-text">متصل</span></span>
+          <span class="status-pill" id="sb-role-pill">زائر</span>
+          <span class="status-pill en" id="sb-clock">--:--</span>
+        </div>
+        <div class="sb-status-group" id="sb-alerts-group">
+          <span class="status-pill en">Totos Group v3.2</span>
+        </div>
+      </footer>
     </div>
   </div>
 

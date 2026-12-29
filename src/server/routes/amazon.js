@@ -144,7 +144,83 @@ export async function syncSafeTLifecycle(orderId, safetStatus, followUpDate, cla
   await commitUpdatesChunked(ops);
 }
 
+const ASIN_IMG_CACHE = new Map();
+const ASIN_IMG_CACHE_MAX = 400;
+const ASIN_IMG_TTL_MS = 24 * 60 * 60 * 1000;
+
+function makeAsinPlaceholderSvg(asin) {
+  const safe = String(asin || 'ITEM').replace(/[^A-Z0-9-]/gi, '').slice(0, 12);
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+      <rect width="240" height="240" rx="20" fill="#121722"/>
+      <rect x="10" y="10" width="220" height="220" rx="14" fill="none" stroke="#f97316" stroke-opacity="0.35" stroke-width="2"/>
+      <path d="M120 62l42 24v48l-42 24-42-24V86l42-24z" fill="none" stroke="#f97316" stroke-width="5" stroke-linejoin="round"/>
+      <path d="M78 86l42 24 42-24M120 110v48" fill="none" stroke="#f97316" stroke-width="5" stroke-linejoin="round"/>
+      <text x="120" y="196" text-anchor="middle" fill="#e2e8f0" font-family="sans-serif" font-size="16" font-weight="700">${safe}</text>
+    </svg>`,
+    'utf8'
+  );
+}
+
+async function resolveAsinImage(asin) {
+  const now = Date.now();
+  const cached = ASIN_IMG_CACHE.get(asin);
+  if (cached && now - cached.at < ASIN_IMG_TTL_MS) return cached;
+
+  const candidates = [
+    `https://images-eu.ssl-images-amazon.com/images/P/${asin}.01.LZZZZZZZ.jpg`,
+    `https://images-eu.ssl-images-amazon.com/images/P/${asin}.01._SCRM_.jpg`,
+    `https://images-eu.ssl-images-amazon.com/images/P/${asin}.01._SL500_.jpg`,
+    `https://images-na.ssl-images-amazon.com/images/P/${asin}.01.LZZZZZZZ.jpg`,
+  ];
+  let result = null;
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TotosGroupBot/1.0)' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
+      const ct = String(res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/')) continue;
+      const arr = await res.arrayBuffer();
+      // Reject Amazon's 43-byte 1x1 transparent GIF placeholder
+      if (arr.byteLength < 1000) continue;
+      result = { buf: Buffer.from(arr), contentType: ct.split(';')[0], at: now };
+      break;
+    } catch {
+      // try next CDN variant
+    }
+  }
+  if (!result) {
+    result = { buf: makeAsinPlaceholderSvg(asin), contentType: 'image/svg+xml', at: now };
+  }
+  if (ASIN_IMG_CACHE.size >= ASIN_IMG_CACHE_MAX) {
+    const firstKey = ASIN_IMG_CACHE.keys().next().value;
+    if (firstKey) ASIN_IMG_CACHE.delete(firstKey);
+  }
+  ASIN_IMG_CACHE.set(asin, result);
+  return result;
+}
+
 export function registerAmazonRoutes(app) {
+  // ======================== SMART PRODUCT IMAGE RESOLVER ========================
+  app.get('/api/amazon/image/:asin', async (req, res) => {
+    const asin = cleanStr(req.params.asin, 20).toUpperCase();
+    if (!isValidAsin(asin)) {
+      return res.status(400).type('image/svg+xml').send(makeAsinPlaceholderSvg('ITEM'));
+    }
+    try {
+      const resolved = await resolveAsinImage(asin);
+      res.setHeader('Content-Type', resolved.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(resolved.buf);
+    } catch {
+      res.setHeader('Content-Type', 'image/svg+xml');
+      return res.send(makeAsinPlaceholderSvg(asin));
+    }
+  });
+
   // ======================== ORDERS, SHOPPING & RECEIVING ========================
   app.get(
     '/api/amazon/orders',
@@ -173,9 +249,9 @@ export function registerAmazonRoutes(app) {
           const raw = { id: d.id, ...d.data() };
           const asin = cleanStr(raw.asin, 20).toUpperCase();
           const whMeta = asin ? whByAsin.get(asin) || {} : {};
-          const fallbackImg = isValidAsin(asin)
-            ? `https://images-eu.ssl-images-amazon.com/images/P/${asin}.01._SCRM_.jpg`
-            : '';
+          const smartImg = isValidAsin(asin) ? `/api/amazon/image/${asin}` : '';
+          const rawImg = cleanStr(raw.imageUrl, 400);
+          const useSmart = !rawImg || /images-eu\.ssl-images-amazon\.com\/images\/P\/.*_SCRM_\.jpg/i.test(rawImg);
           const nameAr = cleanStr(raw.nameAr, 240) || whMeta.nameAr || (hasArabic(raw.productName) ? cleanStr(raw.productName, 240) : '');
           const nameEn = cleanStr(raw.nameEn, 240) || whMeta.nameEn || (!hasArabic(raw.productName) ? cleanStr(raw.productName, 240) : '');
           return {
@@ -183,7 +259,7 @@ export function registerAmazonRoutes(app) {
             asin,
             nameAr,
             nameEn,
-            imageUrl: raw.imageUrl || fallbackImg,
+            imageUrl: useSmart ? smartImg : rawImg,
             amazonUrl: isValidAsin(asin) ? `https://www.amazon.eg/dp/${asin}` : '',
           };
         });

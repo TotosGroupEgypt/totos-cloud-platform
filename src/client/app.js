@@ -8,6 +8,7 @@ import {
 } from './core/api.js';
 import { icon } from './core/icons.js';
 import { DIVISIONS, NAV_ITEMS, STATE } from './core/state.js';
+import { enhanceTables, watchTables } from './core/tableEngine.js';
 import { applyThemeAndLang, closeModal, esc, openImageLightbox, toast } from './core/utils.js';
 import { loadBootstrap, renderAdmin, renderHome, renderHr } from './modules/core.js';
 import {
@@ -70,36 +71,20 @@ const PAGE_HANDLERS = {
   lodge_expenses: renderLodgeExpenses,
 };
 
+const OPEN_GROUPS = new Set([STATE.division]);
+
 function setSidebarOpen(open) {
   document.getElementById('sidebar')?.classList.toggle('open', open);
   document.getElementById('sidebar-backdrop')?.classList.toggle('open', open);
 }
 
-function renderDivisions() {
-  const wrap = document.getElementById('div-switcher');
-  if (!wrap) return;
-  const isEn = STATE.lang === 'en';
-  wrap.innerHTML = DIVISIONS.map(
-    (d) => `
-    <button type="button" class="div-pill ${STATE.division === d.id ? 'active' : ''}" data-div="${d.id}" title="${esc(isEn ? d.nameEn : d.nameAr)}">
-      ${icon(d.icon, 17)}
-      <span class="div-pill-label">${esc(isEn ? d.nameEn : d.nameAr)}</span>
-    </button>`
-  ).join('');
-  wrap.querySelectorAll('.div-pill[data-div]').forEach((btn) => {
-    btn.onclick = () => {
-      STATE.division = btn.dataset.div;
-      STATE.page = NAV_ITEMS[STATE.division][0].id;
-      setSidebarOpen(false);
-      renderNav();
-      loadCurrentPage();
-    };
-  });
-  const activeDiv = DIVISIONS.find((d) => d.id === STATE.division);
-  const chip = document.getElementById('topbar-div-chip');
-  if (chip && activeDiv) {
-    chip.textContent = isEn ? activeDiv.nameEn : activeDiv.nameAr;
-  }
+function navigateTo(divisionId, pageId) {
+  STATE.division = divisionId;
+  STATE.page = pageId;
+  OPEN_GROUPS.add(divisionId);
+  setSidebarOpen(false);
+  renderNav();
+  loadCurrentPage();
 }
 
 function renderMobileBottomNav() {
@@ -123,44 +108,127 @@ function renderMobileBottomNav() {
     </button>
   `;
   bar.querySelectorAll('[data-mob-page]').forEach((btn) => {
-    btn.onclick = () => {
-      STATE.page = btn.dataset.mobPage;
-      setSidebarOpen(false);
-      renderNav();
-      loadCurrentPage();
-    };
+    btn.onclick = () => navigateTo(STATE.division, btn.dataset.mobPage);
   });
   const moreBtn = document.getElementById('btn-mob-more');
   if (moreBtn) moreBtn.onclick = () => setSidebarOpen(true);
 }
 
 function renderNav() {
-  renderDivisions();
-  const list = document.getElementById('nav-list');
-  const items = NAV_ITEMS[STATE.division] || [];
+  const tree = document.getElementById('nav-tree');
+  if (!tree) return;
   const kpis = STATE.bootstrap?.kpis || {};
   const isEn = STATE.lang === 'en';
-  list.innerHTML = items
-    .map((it) => {
-      const count = it.badgeKey ? Number(kpis[it.badgeKey] || 0) : 0;
-      const label = isEn ? it.labelEn : it.labelAr;
-      return `
-      <button type="button" class="nav-item ${STATE.page === it.id ? 'active' : ''}" data-page="${it.id}" title="${esc(label)}">
-        ${icon(it.icon, 18)}
-        <span class="nav-label">${esc(label)}</span>
-        ${count > 0 ? `<span class="nav-badge">${count}</span>` : ''}
-      </button>`;
-    })
-    .join('');
-  list.querySelectorAll('.nav-item').forEach((btn) => {
+
+  const activeDiv = DIVISIONS.find((d) => d.id === STATE.division);
+  const chip = document.getElementById('topbar-div-chip');
+  if (chip && activeDiv) chip.textContent = isEn ? activeDiv.nameEn : activeDiv.nameAr;
+
+  tree.innerHTML = DIVISIONS.map((div) => {
+    const items = NAV_ITEMS[div.id] || [];
+    const isCurrentDiv = STATE.division === div.id;
+    const isOpen = OPEN_GROUPS.has(div.id);
+    const groupBadge = items.reduce((sum, it) => sum + (it.badgeKey ? Number(kpis[it.badgeKey] || 0) : 0), 0);
+    const divLabel = isEn ? div.nameEn : div.nameAr;
+
+    return `
+      <div class="nav-group ${isOpen ? 'open' : ''} ${isCurrentDiv ? 'active-group' : ''}">
+        <button type="button" class="nav-group-btn" data-toggle-div="${div.id}" aria-expanded="${isOpen}" title="${esc(divLabel)}">
+          ${icon(div.icon, 17)}
+          <span class="nav-label">${esc(divLabel)}</span>
+          ${groupBadge > 0 ? `<span class="nav-badge">${groupBadge}</span>` : ''}
+          ${icon('chevronDown', 15, 'nav-chevron')}
+        </button>
+        <div class="nav-sublist">
+          ${items
+            .map((it) => {
+              const count = it.badgeKey ? Number(kpis[it.badgeKey] || 0) : 0;
+              const label = isEn ? it.labelEn : it.labelAr;
+              const isActive = isCurrentDiv && STATE.page === it.id;
+              return `
+              <button type="button" class="nav-subitem ${isActive ? 'active' : ''}" data-nav-div="${div.id}" data-nav-page="${it.id}" title="${esc(label)}">
+                ${icon(it.icon, 15)}
+                <span class="nav-label">${esc(label)}</span>
+                ${count > 0 ? `<span class="nav-badge">${count}</span>` : ''}
+              </button>`;
+            })
+            .join('')}
+        </div>
+      </div>`;
+  }).join('');
+
+  tree.querySelectorAll('[data-toggle-div]').forEach((btn) => {
     btn.onclick = () => {
-      STATE.page = btn.dataset.page;
-      setSidebarOpen(false);
+      const id = btn.dataset.toggleDiv;
+      if (STATE.sidebarCollapsed) {
+        navigateTo(id, (NAV_ITEMS[id] || [])[0]?.id || 'home');
+        return;
+      }
+      if (OPEN_GROUPS.has(id)) OPEN_GROUPS.delete(id);
+      else OPEN_GROUPS.add(id);
       renderNav();
-      loadCurrentPage();
     };
   });
+
+  tree.querySelectorAll('[data-nav-page]').forEach((btn) => {
+    btn.onclick = () => navigateTo(btn.dataset.navDiv, btn.dataset.navPage);
+  });
+
   renderMobileBottomNav();
+}
+
+function renderStatusBar() {
+  const isEn = STATE.lang === 'en';
+  const connText = document.getElementById('sb-conn-text');
+  const rolePill = document.getElementById('sb-role-pill');
+  const clockEl = document.getElementById('sb-clock');
+  const alertsGroup = document.getElementById('sb-alerts-group');
+
+  if (connText) connText.textContent = navigator.onLine ? (isEn ? 'Connected' : 'متصل') : isEn ? 'Offline' : 'غير متصل';
+  const statusLive = document.querySelector('.status-live');
+  if (statusLive) statusLive.classList.toggle('is-offline', !navigator.onLine);
+
+  if (rolePill) {
+    const team = STATE.user?.team || STATE.bootstrap?.user?.team;
+    rolePill.textContent = team ? `${isEn ? 'Role' : 'الدور'}: ${team}` : isEn ? 'Guest' : 'زائر';
+  }
+
+  if (clockEl) {
+    try {
+      const fmt = new Intl.DateTimeFormat(isEn ? 'en-GB' : 'ar-EG', {
+        timeZone: 'Africa/Cairo',
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date());
+      clockEl.textContent = fmt;
+    } catch {
+      clockEl.textContent = new Date().toLocaleTimeString();
+    }
+  }
+
+  if (alertsGroup) {
+    const k = STATE.bootstrap?.kpis;
+    const pills = [];
+    if (k) {
+      if (k.pendingOrders > 0) {
+        pills.push(`<button type="button" class="status-pill status-pill-action status-warn" data-jump-div="totos_amazon_store" data-jump-page="ops">${isEn ? 'Pending Orders' : 'طلبات قيد المراجعة'}: <strong class="en">${k.pendingOrders}</strong></button>`);
+      }
+      if (k.scooterAlerts > 0) {
+        pills.push(`<button type="button" class="status-pill status-pill-action status-danger" data-jump-div="totos_scooter" data-jump-page="scooter_fleet">${isEn ? 'Fleet Alerts' : 'تنبيهات السكوتر'}: <strong class="en">${k.scooterAlerts}</strong></button>`);
+      }
+      if (k.custodyBalance > 0) {
+        pills.push(`<button type="button" class="status-pill status-pill-action" data-jump-div="totos_amazon_store" data-jump-page="custody">${isEn ? 'Custody' : 'العهدة'}: <strong class="en">${Math.round(k.custodyBalance)}</strong></button>`);
+      }
+    }
+    pills.push(`<span class="status-pill en">Totos Group v3.2</span>`);
+    alertsGroup.innerHTML = pills.join('');
+    alertsGroup.querySelectorAll('[data-jump-page]').forEach((b) => {
+      b.onclick = () => navigateTo(b.dataset.jumpDiv, b.dataset.jumpPage);
+    });
+  }
 }
 
 function updateAuthControls(fbUser) {
@@ -174,6 +242,7 @@ function updateAuthControls(fbUser) {
     if (authBtn) {
       authBtn.innerHTML = `${icon('logIn', 15)} <span>${isEn ? 'Sign in with Google' : 'تسجيل الدخول بحساب Google'}</span>`;
     }
+    renderStatusBar();
     return;
   }
   const name = fbUser.displayName || fbUser.email || 'User';
@@ -190,6 +259,7 @@ function updateAuthControls(fbUser) {
   if (authBtn) {
     authBtn.innerHTML = `${icon('logOut', 15)} <span>${isEn ? 'Sign Out' : 'تسجيل الخروج'}</span>`;
   }
+  renderStatusBar();
 }
 
 async function loadCurrentPage() {
@@ -209,6 +279,8 @@ async function loadCurrentPage() {
   root.innerHTML = `<div class="card" style="text-align:center; padding:32px; color:var(--muted);">جاري التحميل...</div>`;
   try {
     await handler(root);
+    enhanceTables(root);
+    renderStatusBar();
   } catch (err) {
     root.innerHTML = `<div class="card"><strong style="color:var(--danger);">${esc(err.message)}</strong></div>`;
   }
@@ -217,6 +289,11 @@ async function loadCurrentPage() {
 async function init() {
   applyThemeAndLang();
   renderNav();
+  renderStatusBar();
+  watchTables();
+  window.addEventListener('online', renderStatusBar);
+  window.addEventListener('offline', renderStatusBar);
+  setInterval(renderStatusBar, 30000);
 
   document.getElementById('btn-menu').onclick = () => {
     const sb = document.getElementById('sidebar');

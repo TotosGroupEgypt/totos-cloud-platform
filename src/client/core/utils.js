@@ -49,7 +49,7 @@ export function closeModal() {
 }
 
 export function openImageLightbox({ imageUrl, titleAr = '', titleEn = '', asin = '', amazonUrl = '' }) {
-  if (!imageUrl || !/^https:\/\//i.test(imageUrl)) return;
+  if (!imageUrl || !(/^(https:\/\/|\/api\/amazon\/image\/)/i.test(imageUrl))) return;
   const safeAmazon = amazonUrl && /^https:\/\/www\.amazon\./i.test(amazonUrl) ? amazonUrl : '';
   openModal(`
     <div class="card-head">

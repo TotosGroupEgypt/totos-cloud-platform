@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TotosGroup" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="Theme.TotosGroup" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/totos_orange</item>
-        <item name="colorPrimaryDark">@color/totos_dark</item>
-        <item name="colorAccent">@color/totos_orange</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/totos_orange</item>
+        <item name="colorSurface">@color/totos_surface</item>
+        <item name="android:colorBackground">@color/totos_dark</item>
         <item name="android:windowBackground">@color/totos_dark</item>
         <item name="android:statusBarColor">@color/totos_dark</item>
         <item name="android:navigationBarColor">@color/totos_dark</item>
