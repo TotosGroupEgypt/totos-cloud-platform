@@ -40,6 +40,10 @@ export interface AmazonOrder {
   imageColor: string;
   imageLabel: string;
   lastUpdated: string;
+  version?: number;
+  decidedBy?: string;
+  decidedByName?: string;
+  decidedAt?: string;
 }
 
 export interface TaskItem {

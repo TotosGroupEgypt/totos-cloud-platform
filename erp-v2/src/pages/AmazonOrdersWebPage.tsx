@@ -26,9 +26,11 @@ import {
   ExclamationCircleFilled,
   LinkOutlined,
   MoreOutlined,
+  ReloadOutlined,
   RollbackOutlined,
   SearchOutlined,
   ShoppingCartOutlined,
+  SyncOutlined,
   TrophyOutlined,
 } from '@ant-design/icons';
 import { AmazonOrder, OrderStatus, UiSimState } from '../types/erp';
@@ -63,6 +65,8 @@ interface AmazonOrdersWebPageProps {
   onRetry: () => void;
   onDecideOrder: (id: string, status: OrderStatus, note?: string, store?: string) => void;
   onBulkDecide: (ids: string[], status: OrderStatus) => void;
+  onIngestSamples?: () => Promise<void>;
+  onRefreshOrders?: () => Promise<void>;
   initialSelectedOrderId?: string;
 }
 
@@ -72,8 +76,11 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
   onRetry,
   onDecideOrder,
   onBulkDecide,
+  onIngestSamples,
+  onRefreshOrders,
   initialSelectedOrderId,
 }) => {
+  const [ingesting, setIngesting] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('قيد المراجعة');
   const [drawerOrderId, setDrawerOrderId] = useState<string | null>(
@@ -329,14 +336,38 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
                 </Text>
               </Space>
 
-              <Input
-                allowClear
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث برقم الطلب، ASIN، أو اسم المنتج..."
-                prefix={<SearchOutlined />}
-                style={{ width: 320, maxWidth: '100%' }}
-              />
+              <Space wrap>
+                <Input
+                  allowClear
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="ابحث برقم الطلب، ASIN، أو اسم المنتج..."
+                  prefix={<SearchOutlined />}
+                  style={{ width: 260, maxWidth: '100%' }}
+                />
+                {onIngestSamples && (
+                  <Button
+                    type="primary"
+                    icon={<SyncOutlined spin={ingesting} />}
+                    loading={ingesting}
+                    onClick={async () => {
+                      setIngesting(true);
+                      try {
+                        await onIngestSamples();
+                      } finally {
+                        setIngesting(false);
+                      }
+                    }}
+                  >
+                    سحب نماذج إيميلات
+                  </Button>
+                )}
+                {onRefreshOrders && (
+                  <Button icon={<ReloadOutlined />} onClick={() => onRefreshOrders()}>
+                    تحديث
+                  </Button>
+                )}
+              </Space>
             </Space>
 
             <Segmented
@@ -600,6 +631,11 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
               <Descriptions.Item label="موعد الشحن">
                 <LtrValue value={activeOrder.shipBy} strong />
               </Descriptions.Item>
+              {activeOrder.decidedByName && (
+                <Descriptions.Item label="آخر قرار بواسطة">
+                  {activeOrder.decidedByName} (<LtrValue value={activeOrder.decidedAt || ''} />)
+                </Descriptions.Item>
+              )}
             </Descriptions>
 
             <div>

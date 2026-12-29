@@ -69,11 +69,21 @@ const SEED_USERS = [
   },
 ];
 
+const ORDER_COLORS = ['#1e3a5f', '#14532d', '#78350f', '#312e81', '#1d4ed8', '#065f46', '#92400e'];
+
+function pickOrderColor(asin) {
+  let sum = 0;
+  for (let i = 0; i < asin.length; i++) sum += asin.charCodeAt(i);
+  return ORDER_COLORS[sum % ORDER_COLORS.length];
+}
+
 export function createFirestoreRepository({ db, auth, isEmulator }) {
   const rolesCol = db.collection('roles');
   const usersCol = db.collection('users');
   const settingsDoc = db.collection('settings').doc('system');
   const auditCol = db.collection('audit_logs');
+  const ordersCol = db.collection('orders');
+  const idempotencyCol = db.collection('idempotency_keys');
 
   async function ensureAuthUser(email, displayName, password) {
     try {
@@ -392,6 +402,195 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
             String(item.targetId || '').toLowerCase().includes(q)
           );
         });
+    },
+
+    // ==================== PHASE 2 PART 1: AMAZON ORDERS & OPS DECISIONS ====================
+
+    async listOrders() {
+      const snap = await ordersCol.orderBy('orderDate', 'desc').limit(300).get();
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    },
+
+    /**
+     * Atomic deduplication on composite key `${orderId}_${asin}` using Firestore docRef.create().
+     * Never overwrites existing orders even under concurrent ingestion.
+     */
+    async ingestOrderItems(items) {
+      let created = 0;
+      let duplicatesSkipped = 0;
+      const createdOrders = [];
+      const now = nowIsoShort();
+
+      for (const item of items) {
+        const docId = `${item.orderId}_${item.asin}`;
+        const record = {
+          id: docId,
+          orderId: item.orderId,
+          asin: item.asin,
+          orderDate: item.orderDate || now,
+          shipBy: item.shipBy || now.slice(0, 10),
+          qty: Math.max(1, Number(item.qty || 1)),
+          purchasedQty: 0,
+          nameAr: item.nameAr,
+          nameEn: item.nameEn,
+          unitPriceEgp: Math.max(0, Number(item.unitPriceEgp || 0)),
+          amazonLink: item.amazonLink || `https://www.amazon.eg/dp/${item.asin}`,
+          status: 'قيد المراجعة',
+          opsNotes: item.opsNotes || '',
+          suggestedStore: item.suggestedStore || 'فتح الله — سموحة',
+          warehouseStock: Math.max(0, Number(item.warehouseStock || 0)),
+          imageColor: pickOrderColor(item.asin),
+          imageLabel: String(item.nameAr || item.asin).slice(0, 20),
+          version: 1,
+          decidedBy: '',
+          decidedByName: '',
+          decidedAt: '',
+          lastUpdated: now,
+        };
+
+        try {
+          await ordersCol.doc(docId).create(record);
+          created += 1;
+          createdOrders.push(record);
+        } catch (err) {
+          // Firestore ALREADY_EXISTS (code 6) -> duplicate (orderId + asin) skipped cleanly
+          if (err?.code === 6 || String(err?.message || '').includes('ALREADY_EXISTS')) {
+            duplicatesSkipped += 1;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      return { created, duplicatesSkipped, createdOrders };
+    },
+
+    /**
+     * Transactional Ops Decision:
+     * 1. Enforces idempotency via `idempotency_keys/{opId}` inside the SAME transaction (never runs twice).
+     * 2. Enforces optimistic concurrency via `expectedVersion` (409 Conflict if another user decided first).
+     * 3. Atomically writes the order update + immutable audit_logs entry.
+     */
+    async applyOrderDecision({
+      docId,
+      decision,
+      opsNotes,
+      suggestedStore,
+      expectedVersion,
+      opId,
+      actor,
+    }) {
+      const orderRef = ordersCol.doc(docId);
+      const idemRef = opId ? idempotencyCol.doc(String(opId).slice(0, 120)) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const latestSnap = await tx.get(orderRef);
+            return {
+              ok: true,
+              duplicate: true,
+              order: latestSnap.exists ? { id: latestSnap.id, ...latestSnap.data() } : null,
+            };
+          }
+        }
+
+        const snap = await tx.get(orderRef);
+        if (!snap.exists) {
+          return { ok: false, statusCode: 404, message: 'الطلب غير موجود' };
+        }
+
+        const current = { id: snap.id, ...snap.data() };
+        const currentVersion = Number(current.version || 1);
+
+        if (Number(expectedVersion) !== currentVersion) {
+          const conflictAuditId = `AUD-${Date.now().toString(36).toUpperCase()}-${Math.random()
+            .toString(36)
+            .slice(2, 5)
+            .toUpperCase()}`;
+          tx.set(auditCol.doc(conflictAuditId), {
+            id: conflictAuditId,
+            timestamp: nowIsoShort(),
+            epochMs: Date.now(),
+            actorEmail: actor.email,
+            actorName: actor.name,
+            actorRole: actor.teamCode,
+            division: 'متجر أمازون',
+            action: 'OPS_DECISION_CONFLICT',
+            status: 'مرفوض',
+            summary: `تعارض قرار على الطلب ${current.orderId} (${current.asin}): تم تعديله مسبقاً بواسطة ${current.decidedByName || 'مستخدم آخر'}`,
+            targetId: docId,
+            changes: {
+              attemptedDecision: decision,
+              expectedVersion: Number(expectedVersion),
+              actualVersion: currentVersion,
+              actualStatus: current.status,
+            },
+          });
+
+          return {
+            ok: false,
+            statusCode: 409,
+            conflict: true,
+            message: `تم اتخاذ قرار مسبقاً على هذا الطلب (${current.status}) بواسطة ${current.decidedByName || 'مستخدم آخر'} — يرجى تحديث القائمة`,
+            currentOrder: current,
+          };
+        }
+
+        const now = nowIsoShort();
+        const updated = {
+          ...current,
+          status: decision,
+          opsNotes: opsNotes !== undefined ? String(opsNotes).trim() : current.opsNotes,
+          suggestedStore:
+            suggestedStore !== undefined && String(suggestedStore).trim()
+              ? String(suggestedStore).trim()
+              : current.suggestedStore,
+          version: currentVersion + 1,
+          decidedBy: actor.email,
+          decidedByName: actor.name,
+          decidedAt: now,
+          lastUpdated: now,
+        };
+
+        tx.set(orderRef, updated);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            docId,
+            actorEmail: actor.email,
+            decision,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = `AUD-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .slice(2, 5)
+          .toUpperCase()}`;
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'OPS_DECISION',
+          status: 'نجاح',
+          summary: `قرار تشغيل على الطلب ${current.orderId} (${current.asin}): من «${current.status}» إلى «${decision}»`,
+          targetId: docId,
+          changes: {
+            before: { status: current.status, version: currentVersion },
+            after: { status: decision, version: updated.version },
+          },
+        });
+
+        return { ok: true, duplicate: false, order: updated };
+      });
     },
   };
 }

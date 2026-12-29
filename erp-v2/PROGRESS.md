@@ -1,90 +1,56 @@
 # PROGRESS.md — متابعة تقدم بناء Totos Group ERP (v2)
 
 > **آخر تحديث:** 2026-12-29  
-> **الحالة الحالية:** **المرحلة 1 مكتملة بالكامل محلياً مع Firebase Emulator (Auth + Firestore) وCapacitor Debug APK** — بانتظار تجربتك وموافقتك قبل الانتقال إلى المرحلة 2.  
-> **قاعدة السلامة:** لم يتم تعديل أي ملف في النظام القديم أو بياناته، ولم يتم ربط مشروع إنتاجي أو تفعيل أي خدمة مدفوعة أو نشر أي شيء.
+> **الحالة الحالية:** **المرحلة 1 معتمدة + المرحلة 2 (الجزء الأول: طلبات أمازون وقرارات التشغيل) مكتملة ومُختبَرة محلياً على Firebase Emulator** — بانتظار تجربتك وموافقتك قبل الانتقال للجزء الثاني (المشتريات والعهدة والاستلام والبوت).  
+> **قاعدة السلامة:** لم يتم تعديل أي ملف في النظام القديم، ولم يتم الاتصال بـ Gmail أو Google Sheets الحية، ولم تُغيّر أي Labels قديمة، ولم يُنشر أي شيء على السحابة.
 
 ---
 
-## 1. أين تُحفظ البيانات وكيف يتم التحقق من المستخدم؟
-- **التخزين (Persistence):** تُحفظ جميع بيانات المرحلة 1 (`users`, `roles`, `settings/system`, `audit_logs`) فعلياً داخل **Firebase Firestore Emulator** محلياً (مشروع محلي `demo-totos-erp` بدون سحابة)، وتُصدَّر وتُستورَد تلقائياً في المجلد المحلي `erp-v2/.emulator-data/` (`--import` / `--export-on-exit`) حتى تبقى البيانات بعد إعادة التشغيل بالكامل.
-- **التحقق من المستخدم (Auth):** لا توجد أي ترويسات دخول تجريبية (`X-Dev-User-Email` محذوفة بالكامل). كل طلب إلى `/api/*` يُرسل رمز **Firebase Auth ID Token** حقيقي (`Authorization: Bearer <idToken>`) يتحقق منه الخادم عبر `firebase-admin/auth` ضد **Firebase Auth Emulator**، ثم يفحص حالة المستخدم الحية (`نشط` / `موقوف`) وصلاحياته في Firestore.
-- **استحالة تشغيل الدخول التجريبي في الإنتاج:**
-  - **على الخادم (`server/firebase.mjs`):** إذا كان `NODE_ENV=production` يرفض الخادم التشغيل فوراً (`FATAL Error`) عند وجود أي متغير Emulator أو مشروع يبدأ بـ `demo-`.
-  - **على الواجهة (`src/services/firebaseClient.ts` و`src/pages/LoginPage.tsx`):** أزرار التعبئة السريعة للمحاكي مشروطة بـ `import.meta.env.VITE_ALLOW_EMULATOR === 'true'` (غير معرّف في `npm run build` الإنتاجي)، فيقوم Vite بحذفها نهائياً من حزمة الإنتاج (`PRODUCTION_CLIENT_BUNDLE_CLEAN=OK`).
+## 1. ما تم إنجازه في المرحلة 2 (الجزء الأول — طلبات أمازون وقرارات التشغيل)
+- **محلل الإيميلات (إنجليزي وعربي + تعدد الأصناف):** [server/services/orderEmailParser.mjs](./server/services/orderEmailParser.mjs)
+  - يدعم إشعارات الطلبات الإنجليزية (`Sold, ship now`) والعربية (`تم البيع، اشحن الآن`).
+  - يستخرج جميع الأصناف في الطلب الواحد متعدد الأصناف (`---` / `Item` / `الصنف`)، ولا يجمع أو يخزن أي بيانات عملاء (PII).
+  - معرّف منع التكرار المركّب: `${orderId}_${asin}`.
+- **نماذج إيميلات تجريبية منزوعة بيانات العملاء:** [server/fixtures/sampleOrderEmails.mjs](./server/fixtures/sampleOrderEmails.mjs) (إيميل إنجليزي، إيميل عربي، طلب متعدد الأصناف، وإيميل مكرر).
+- **تخزين ذري ومنع تضارب القرارات في Firestore Emulator:** [server/store/firestoreRepo.mjs](./server/store/firestoreRepo.mjs) و[server/index.mjs](./server/index.mjs):
+  - `GET /api/amazon/orders` (يتطلب صلاحية `div_amazon_store` أو `admin`).
+  - `POST /api/amazon/orders/ingest-samples` (يتطلب `ops` أو `admin` — يستخدم `docRef.create()` الذري لمنع التكرار ويسجل `ORDERS_INGESTED` في سجل العمليات).
+  - `POST /api/amazon/orders/:id/decision` و`POST /api/amazon/orders/bulk-decision`:
+    - فحص صلاحية `ops` على السيرفر في كل طلب.
+    - منع تنفيذ القرار مرتين عبر مفتاح `opId` (`idempotency_keys/{opId}`) داخل نفس المعاملة الذرية (`runTransaction`).
+    - منع الكتابة فوق قرار مستخدم آخر عبر `expectedVersion` (إرجاع `HTTP 409 Conflict` مع اسم المستخدم الذي قرر أولاً + تسجيل `OPS_DECISION_CONFLICT`).
+    - تسجيل كل قرار ناجح ذرياً في `audit_logs` (`OPS_DECISION`) مع `before` / `after`.
+- **ربط واجهات الويب والموبايل الحية:** [App.tsx](./src/App.tsx)، [api.ts](./src/services/api.ts)، و[AmazonOrdersWebPage.tsx](./src/pages/AmazonOrdersWebPage.tsx) (مع زر **«سحب نماذج إيميلات»** وعرض صاحب آخر قرار وتحديث تلقائي عند أي تعارض `409`).
 
 ---
 
-## 2. ما تم إنجازه في المرحلة 1
-- **Firebase Local Emulator Suite:** [firebase.json](./firebase.json) (Auth `127.0.0.1:9099`، Firestore `127.0.0.1:8080`، UI `127.0.0.1:4000`).
-- **قواعد أمان Firestore:** [firestore.rules](./firestore.rules) — حظر تام (`allow read, write: if false;`) لأي وصول مباشر من العميل (سواء غير مسجل أو مسجل) على كل المجموعات (`users`, `roles`, `settings`, `audit_logs`, `orders`, `tasks`, والقاعدة الشاملة `/{document=**}`)، والوصول يتم حصرياً عبر الخادم بـ `firebase-admin`.
-- **الخادم والمستودع الحقيقي:** [server/firebase.mjs](./server/firebase.mjs)، [server/store/firestoreRepo.mjs](./server/store/firestoreRepo.mjs)، و[server/index.mjs](./server/index.mjs) مع بذر بيانات متزن (`ensureSeeded`) لا يمسح البيانات المستوردة عند إعادة التشغيل.
-- **شاشة دخول حقيقية (`LoginPage.tsx`):** تسجيل دخول حقيقي بالبريد وكلمة المرور (وزر Google للإنتاج) مع خيار إعداد عنوان الخادم المحلي لتطبيق الأندرويد التجريبي.
-- **شاشات المرحلة 1 المتصلة بالخادم:** `المستخدمون` (`UsersPage.tsx`)، `الصلاحيات` (`PermissionsPage.tsx` — 26 صلاحية + المسؤول الافتراضي للمهام)، `سجل العمليات` (`AuditLogPage.tsx`).
-- **تطبيق أندرويد تجريبي بـ Capacitor:** تم توليد مشروع `erp-v2/android/` وبناء `erp-v2/android/app/build/outputs/apk/debug/app-debug.apk` (`4.2 MB`).
+## 2. ما تم اختباره وما لم يتم اختباره
+
+### تم اختباره بنجاح (`npm run test:phase2` + `test:phase1` + `test:rules`):
+- استخراج إيميل إنجليزي (`Sold, ship now`) وإيميل عربي (`تم البيع، اشحن الآن`) بنجاح.
+- استخراج طلب متعدد الأصناف (صنفان مختلفان لنفس رقم الطلب → سجلان مستقلان `orderId_asin1` و`orderId_asin2`).
+- منع التكرار (`orderId + asin`): تكرار داخل نفس الدفعة + إعادة سحب نفس الإيميلات (`created: 0`, `duplicatesSkipped: 5`).
+- منع تكرار تنفيذ نفس القرار (`opId` مكرر → `duplicate: true` بدون تغيير الإصدار أو تكرار السجل).
+- سباق متزامن (`Promise.all`) بين مستخدمَين (`ops@totosgroup.eg` و`totos.group.egypt@gmail.com`) على نفس الطلب ونفس `expectedVersion: 1` → **فائز واحد (`200`) ورفض الآخر (`409 Conflict`)** دون الكتابة فوق قرار الفائز، مع تسجيل `OPS_DECISION` و`OPS_DECISION_CONFLICT` في سجل العمليات.
+- منع مستخدم المشتريات (`purchase@totosgroup.eg`) من اتخاذ قرار تشغيل (`403 Forbidden` + `ACCESS_DENIED`).
+- جميع اختبارات المرحلة 1 وقواعد أمان Firestore الـ 48 ما زالت ناجحة 100%.
+
+### خارج نطاق هذا الجزء (لم يُبنَ بعد):
+- المشتريات، العهدة، الاستلام، وبوت تليجرام (الجزء الثاني من المرحلة 2).
+- الاتصال الفعلي بـ Gmail أو Google Sheets الحية (ممنوع في هذه المرحلة).
 
 ---
 
-## 3. ما تم اختباره وما لم يتم اختباره
-### تم اختباره بنجاح:
-- **حارس الإنتاج على الخادم:** تمرير `NODE_ENV=production` مع متغير Emulator رفض التشغيل فوراً (`PRODUCTION_SERVER_GUARD=OK`).
-- **خلو حزمة الإنتاج من الدخول التجريبي:** `npm run build` + فحص `dist/assets/` أثبت عدم وجود أي بيانات أو أزرار تجريبية (`PRODUCTION_CLIENT_BUNDLE_CLEAN=OK`).
-- **اختبارات المرحلة 1 على Firebase Emulator (`server/test-phase1.mjs`):** رفض غير المسجلين وترويسات مزورة (`401`)، منع الحساب الموقوف (`403`)، منع غير الإداري (`403`)، إنشاء وتعديل مستخدم بـ 26 صلاحية، حماية الحساب المؤسس (`400`)، تحديث الإعدادات، وتسجيل كل الأحداث في `audit_logs` بـ Firestore Emulator.
-- **اختبارات قواعد أمان Firestore (`server/test-rules.mjs` — 48 اختباراً):** حظر تام (`PERMISSION_DENIED`) لقراءة وقائمة وكتابة وحذف كل المجموعات من العميل غير المسجل والمسجل (حتى المؤسس).
-- **اختبار بقاء البيانات بعد إعادة التشغيل:** تصدير البيانات إلى `.emulator-data` ← إيقاف الـ Emulator ← إعادة تشغيله بـ `--import=./.emulator-data` ← التحقق من بقاء المستخدم `persist.check@totosgroup.eg` وسجله في `audit_logs` (`EMULATOR RESTART PERSISTENCE VERIFIED ✅`).
-- **بناء Capacitor Debug APK:** نجح `./gradlew assembleDebug` وأنتج `app-debug.apk` (`4.2 MB`).
-
-### لم يتم اختباره بعد:
-- تثبيت وتشغيل `app-debug.apk` على هاتف أندرويد حقيقي (لعدم وجود جهاز أندرويد متصل بالبيئة).
-- الربط مع مشروع Google Cloud / Firebase الإنتاجي الحقيقي (مؤجل لحين موافقتك).
-
----
-
-## 4. خطوات التجربة بنفسك
-
-### أ) تشغيل الـ Emulator والخادم محلياً (نافذتا طرفية):
-```bash
-# الطرفية 1 — تشغيل Auth + Firestore Emulator مع حفظ البيانات تلقائياً
-cd erp-v2
-npm run emulators
-```
-```bash
-# الطرفية 2 — بناء وضع المحاكي وتشغيل الخادم (الواجهة + /api على منفذ 4173)
-cd erp-v2
-npm run build:emulator
-PORT=4173 node server/index.mjs
-```
-ثم افتح المتصفح على `http://127.0.0.1:4173` (ولمراقبة قاعدة البيانات والمستخدمين افتح Emulator UI على `http://127.0.0.1:4000`).
-- حسابات الاختبار المحلية (كلمة المرور الموحدة في المحاكي فقط: `Totos@2026!`):
-  - الإدارة (المؤسس): `totos.group.egypt@gmail.com`
-  - التشغيل: `ops@totosgroup.eg`
-  - المشتريات: `purchase@totosgroup.eg`
-  - موقوف (للتأكد من المنع): `former.staff@totosgroup.eg`
-
-### ب) تشغيل جميع الاختبارات الآلية:
-```bash
-cd erp-v2
-npx -y firebase-tools@14 emulators:exec --project demo-totos-erp --only auth,firestore --export-on-exit=./.emulator-data "node server/test-phase1.mjs && node server/test-rules.mjs"
-npx -y firebase-tools@14 emulators:exec --project demo-totos-erp --only auth,firestore --import=./.emulator-data "node server/test-phase1.mjs --verify-persist"
-```
-
-### ج) تثبيت APK التجريبي وربطه بالخادم المحلي:
-- مسار الملف: `erp-v2/android/app/build/outputs/apk/debug/app-debug.apk`
-- **الطريقة 1 (عبر كابل USB — الأسهل):**
-  ```bash
-  adb install -r erp-v2/android/app/build/outputs/apk/debug/app-debug.apk
-  adb reverse tcp:4173 tcp:4173
-  adb reverse tcp:9099 tcp:9099
-  ```
-  ثم افتح التطبيق، وافتح **«إعداد عنوان الخادم المحلي»** في شاشة الدخول واكتب:
-  - `API`: `http://127.0.0.1:4173`
-  - `Auth`: `http://127.0.0.1:9099`
-- **الطريقة 2 (عبر شبكة Wi-Fi المحلية):**
-  شغّل الـ Auth Emulator على `0.0.0.0` (بدلاً من `127.0.0.1` في `firebase.json`) واستخدم عنوان جهازك مثل `http://192.168.1.X:4173` و`http://192.168.1.X:9099`.
-
----
-
-## 5. ما تبقى (بانتظار موافقتك)
-- **المرحلة 2:** قطاع أمازون الكامل (الطلبات، التشغيل، المشتريات، العهدة، الاستلام، وبوت تليجرام + بوت اختبار منفصل).
-- **المرحلة 3:** المخزن ونظام الإدارة 2027 + مزامنة Google Sheets الثنائية وApps Script المصغّر.
-- **المرحلة 4:** الموارد البشرية (HR)، السكوتر، العقارات، اللودج.
+## 3. خطوات التجربة بنفسك الآن
+1. افتح بطاقة المعاينة الحية المرفقة (**Totos Group ERP v2 — Phase 1/2 Live** — الخادم والـ Emulator يعملان بالفعل على `4173`).
+2. سجّل الدخول بحساب **الإدارة** (`totos.group.egypt@gmail.com`) أو **التشغيل** (`ops@totosgroup.eg`) بكلمة المرور `Totos@2026!`.
+3. افتح **متجر أمازون → الطلبات** واضغط **«سحب نماذج إيميلات»**:
+   - ستظهر الطلبات المستخرجة من الإيميل الإنجليزي والعربي والطلب متعدد الأصناف.
+   - اضغط **«سحب نماذج إيميلات»** مرة ثانية لتتأكد من رسالة: `إضافة 0 وتجاهل 4 مكرر`.
+4. نفّذ قرارات تشغيل من الجدول أو من لوحة التفاصيل (`Drawer`) أو من شاشة **قرارات التشغيل (موبايل)**، ثم افتح **الإدارة → سجل العمليات** (بحساب الإدارة) لترى كل قرار مسجلاً بتفاصيل `قبل / بعد`.
+5. **لتجربة تعارض مستخدمَين بنفسك:** افتح التطبيق في نافذتين (أو نافذة عادية ونافذة خفية) بحساب `ops@totosgroup.eg` وحساب `totos.group.egypt@gmail.com`، واتخذ قراراً على نفس الطلب في الأولى ثم الثانية دون تحديث ← ستُرفض الثانية برسالة تعارض واضحة دون الكتابة فوق القرار الأول.
+6. **لتشغيل جميع الاختبارات الآلية:**
+   ```bash
+   cd erp-v2
+   npm run test:phase2 && npm run test:phase1 && npm run test:rules
+   ```

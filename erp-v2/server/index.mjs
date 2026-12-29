@@ -5,12 +5,15 @@ import { fileURLToPath, URL } from 'node:url';
 import {
   ALL_PERMISSION_KEYS,
   FOUNDER_EMAIL,
+  OPS_DECISION_STATUSES,
   PERMISSION_CATALOG,
   USER_STATUSES,
   sanitizePermissions,
 } from './constants.mjs';
 import { initFirebaseAdmin } from './firebase.mjs';
 import { createFirestoreRepository } from './store/firestoreRepo.mjs';
+import { parseAmazonOrderEmail } from './services/orderEmailParser.mjs';
+import { SANITIZED_SAMPLE_ORDER_EMAILS } from './fixtures/sampleOrderEmails.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -488,6 +491,167 @@ export async function createErpServer() {
           q: searchParams.get('q') || '',
         });
         return sendJson(req, res, 200, { success: true, data: { logs, total: logs.length } });
+      }
+
+      // ==================== PHASE 2 PART 1: AMAZON ORDERS & OPS DECISIONS ====================
+
+      // GET /api/amazon/orders
+      if (pathname === '/api/amazon/orders' && method === 'GET') {
+        if (!(await requirePerm(actor, 'div_amazon_store', req, res))) return;
+        const orders = await repo.listOrders();
+        return sendJson(req, res, 200, { success: true, data: { orders, total: orders.length } });
+      }
+
+      // POST /api/amazon/orders/ingest-samples (sanitized local emails only — NEVER touches live Gmail)
+      if (pathname === '/api/amazon/orders/ingest-samples' && method === 'POST') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const body = await readJsonBody(req);
+        const emails =
+          Array.isArray(body.emails) && body.emails.length > 0
+            ? body.emails
+            : SANITIZED_SAMPLE_ORDER_EMAILS;
+
+        const allItems = [];
+        let ignoredEmails = 0;
+        for (const em of emails) {
+          const parsed = parseAmazonOrderEmail(em);
+          if (!parsed.valid) {
+            ignoredEmails += 1;
+            continue;
+          }
+          allItems.push(...parsed.items);
+        }
+
+        const result = await repo.ingestOrderItems(allItems);
+
+        await repo.appendAudit({
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'ORDERS_INGESTED',
+          status: 'نجاح',
+          summary: `سحب ${emails.length} إيميلات تجريبية: إضافة ${result.created} وتجاهل ${result.duplicatesSkipped} مكرر`,
+          targetId: 'orders',
+          changes: {
+            emailsScanned: emails.length,
+            ignoredEmails,
+            itemsExtracted: allItems.length,
+            created: result.created,
+            duplicatesSkipped: result.duplicatesSkipped,
+          },
+        });
+
+        const orders = await repo.listOrders();
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            emailsScanned: emails.length,
+            ignoredEmails,
+            itemsExtracted: allItems.length,
+            created: result.created,
+            duplicatesSkipped: result.duplicatesSkipped,
+            orders,
+          },
+        });
+      }
+
+      // POST /api/amazon/orders/bulk-decision
+      if (pathname === '/api/amazon/orders/bulk-decision' && method === 'POST') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const body = await readJsonBody(req);
+        const decision = String(body.decision || '').trim();
+        const items = Array.isArray(body.items) ? body.items : [];
+
+        if (!OPS_DECISION_STATUSES.includes(decision)) {
+          return sendJson(req, res, 400, { success: false, message: 'حالة القرار غير صالحة' });
+        }
+        if (items.length === 0) {
+          return sendJson(req, res, 400, { success: false, message: 'يرجى تحديد طلب واحد على الأقل' });
+        }
+
+        const updated = [];
+        const conflicts = [];
+        for (const item of items) {
+          const docId = String(item.id || '').trim();
+          const expectedVersion = Number(item.expectedVersion);
+          if (!docId || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
+            conflicts.push({ id: docId, message: 'رقم إصدار الطلب غير صالح' });
+            continue;
+          }
+          const resTx = await repo.applyOrderDecision({
+            docId,
+            decision,
+            expectedVersion,
+            opId: item.opId || undefined,
+            actor,
+          });
+          if (resTx.ok && resTx.order) {
+            updated.push(resTx.order);
+          } else {
+            conflicts.push({
+              id: docId,
+              statusCode: resTx.statusCode,
+              message: resTx.message,
+              currentOrder: resTx.currentOrder || null,
+            });
+          }
+        }
+
+        return sendJson(req, res, 200, {
+          success: true,
+          data: { updated, conflicts },
+        });
+      }
+
+      // POST /api/amazon/orders/:id/decision
+      const decisionMatch = pathname.match(/^\/api\/amazon\/orders\/([^/]+)\/decision$/);
+      if (decisionMatch && method === 'POST') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const docId = decodeURIComponent(decisionMatch[1]);
+        const body = await readJsonBody(req);
+        const decision = String(body.decision || '').trim();
+        const expectedVersion = Number(body.expectedVersion);
+
+        if (!OPS_DECISION_STATUSES.includes(decision)) {
+          return sendJson(req, res, 400, {
+            success: false,
+            message: 'القرار غير صالح — الحالات المسموحة: قيد المراجعة، متوفر بالمخزن، مطلوب شراء، ملغي',
+          });
+        }
+        if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+          return sendJson(req, res, 400, {
+            success: false,
+            message: 'يجب إرسال رقم إصدار السجل (expectedVersion) لمنع تضارب القرارات',
+          });
+        }
+
+        const result = await repo.applyOrderDecision({
+          docId,
+          decision,
+          opsNotes: body.opsNotes,
+          suggestedStore: body.suggestedStore,
+          expectedVersion,
+          opId: body.opId,
+          actor,
+        });
+
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            conflict: Boolean(result.conflict),
+            message: result.message,
+            data: result.currentOrder ? { currentOrder: result.currentOrder } : undefined,
+          });
+        }
+
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            order: result.order,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
       }
 
       return sendJson(req, res, 404, { success: false, message: 'نقطة النهاية غير موجودة' });

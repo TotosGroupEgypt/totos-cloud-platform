@@ -1,0 +1,75 @@
+/**
+ * Sanitized sample Amazon Egypt order emails (English, Arabic, Multi-Item, Duplicate).
+ * ZERO customer PII (no customer names, phone numbers, or delivery addresses).
+ */
+export const SANITIZED_SAMPLE_ORDER_EMAILS = [
+  {
+    messageId: 'sample-en-single-001',
+    subject: 'Sold, ship now: 405-8821940-1120341',
+    receivedAt: '2026-12-29 10:15',
+    body: [
+      'Order ID: 405-8821940-1120341',
+      'Order Date: 2026-12-29 10:15',
+      'Ship by: 2026-12-29',
+      'Item 1:',
+      'Product Name: Abu Kass Indian Mazza Basmati Rice 1kg',
+      'اسم المنتج: أرز بسمتي هندي أبو كاس حبة طويلة — 1 كجم',
+      'ASIN: B074QLW6VC',
+      'Quantity: 2',
+      'Price: 135 EGP',
+    ].join('\n'),
+  },
+  {
+    messageId: 'sample-ar-single-002',
+    subject: 'تم البيع، اشحن الآن: 405-7740312-9084412',
+    receivedAt: '2026-12-29 11:02',
+    body: [
+      'رقم الطلب: 405-7740312-9084412',
+      'تاريخ الطلب: 2026-12-29 11:02',
+      'الشحن قبل: 2026-12-30',
+      'الصنف 1:',
+      'اسم المنتج: زيت زيتون بكر ممتاز وادي فود — 500 مل',
+      'Product Name: Wadi Food Extra Virgin Olive Oil 500ml',
+      'ASIN: B09X4M2K1P',
+      'الكمية: 1',
+      'السعر: 385 ج.م',
+    ].join('\n'),
+  },
+  {
+    messageId: 'sample-multi-item-003',
+    subject: 'Sold, ship now: 405-6612098-4451903 (2 items)',
+    receivedAt: '2026-12-29 11:48',
+    body: [
+      'Order ID: 405-6612098-4451903',
+      'Order Date: 2026-12-29 11:48',
+      'Ship by: 2026-12-30',
+      '---',
+      'Product Name: Nescafe Gold Instant Coffee Jar 200g',
+      'اسم المنتج: نسكافيه جولد قهوة سريعة التحضير — 200 جم',
+      'ASIN: B08L9Q7W3D',
+      'Quantity: 3',
+      'Price: 420 EGP',
+      '---',
+      'Product Name: Ahmad Tea Earl Grey 100 Tea Bags',
+      'اسم المنتج: شاي أحمد إيرل جراي 100 فتلة',
+      'ASIN: B0B2K8N5TY',
+      'Quantity: 2',
+      'Price: 210 EGP',
+    ].join('\n'),
+  },
+  {
+    messageId: 'sample-dup-of-001',
+    subject: 'Sold, ship now: 405-8821940-1120341',
+    receivedAt: '2026-12-29 10:16',
+    body: [
+      'Order ID: 405-8821940-1120341',
+      'Order Date: 2026-12-29 10:15',
+      'Ship by: 2026-12-29',
+      'Product Name: Abu Kass Indian Mazza Basmati Rice 1kg',
+      'اسم المنتج: أرز بسمتي هندي أبو كاس حبة طويلة — 1 كجم',
+      'ASIN: B074QLW6VC',
+      'Quantity: 2',
+      'Price: 135 EGP',
+    ].join('\n'),
+  },
+];

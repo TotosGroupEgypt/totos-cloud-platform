@@ -2,6 +2,22 @@ export const FOUNDER_EMAIL = 'totos.group.egypt@gmail.com';
 
 export const USER_STATUSES = ['نشط', 'موقوف'];
 
+export const ORDER_STATUSES = [
+  'قيد المراجعة',
+  'متوفر بالمخزن',
+  'مطلوب شراء',
+  'تم الشراء',
+  'تم الاستلام بالمخزن',
+  'ملغي',
+];
+
+export const OPS_DECISION_STATUSES = [
+  'قيد المراجعة',
+  'متوفر بالمخزن',
+  'مطلوب شراء',
+  'ملغي',
+];
+
 export const PERMISSION_CATALOG = [
   // الإدارة والموارد
   { key: 'admin', label: 'الإدارة العامة والصلاحيات', group: 'الإدارة والموارد' },

@@ -1,11 +1,26 @@
 import {
+  AmazonOrder,
   AuditLogEntry,
   ErpRole,
   ErpUser,
+  OrderStatus,
   PermissionDef,
   SystemSettings,
 } from '../types/erp';
 import { getApiBaseUrl, getCurrentIdToken } from './firebaseClient';
+
+export class ApiError extends Error {
+  status: number;
+  conflict: boolean;
+  data?: unknown;
+
+  constructor(message: string, status: number, conflict = false, data?: unknown) {
+    super(message);
+    this.status = status;
+    this.conflict = conflict;
+    this.data = data;
+  }
+}
 
 async function request<T>(
   path: string,
@@ -28,7 +43,12 @@ async function request<T>(
   }));
 
   if (!res.ok || !payload.success) {
-    throw new Error(payload.message || `خطأ في الطلب (${res.status})`);
+    throw new ApiError(
+      payload.message || `خطأ في الطلب (${res.status})`,
+      res.status,
+      Boolean(payload.conflict),
+      payload.data
+    );
   }
   return payload.data as T;
 }
@@ -95,4 +115,41 @@ export const erpApi = {
       `/api/admin/audit${qs ? `?${qs}` : ''}`
     );
   },
+
+  // Phase 2 Part 1: Amazon Orders & Ops Decisions
+  listOrders: () => request<{ orders: AmazonOrder[]; total: number }>('/api/amazon/orders'),
+
+  ingestSampleOrders: () =>
+    request<{
+      emailsScanned: number;
+      ignoredEmails: number;
+      itemsExtracted: number;
+      created: number;
+      duplicatesSkipped: number;
+      orders: AmazonOrder[];
+    }>('/api/amazon/orders/ingest-samples', { method: 'POST', body: {} }),
+
+  decideOrder: (
+    id: string,
+    body: {
+      decision: OrderStatus;
+      expectedVersion: number;
+      opsNotes?: string;
+      suggestedStore?: string;
+      opId: string;
+    }
+  ) =>
+    request<{ order: AmazonOrder; duplicate: boolean }>(
+      `/api/amazon/orders/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body }
+    ),
+
+  bulkDecideOrders: (body: {
+    decision: OrderStatus;
+    items: Array<{ id: string; expectedVersion: number; opId: string }>;
+  }) =>
+    request<{
+      updated: AmazonOrder[];
+      conflicts: Array<{ id: string; message: string; currentOrder?: AmazonOrder | null }>;
+    }>('/api/amazon/orders/bulk-decision', { method: 'POST', body }),
 };

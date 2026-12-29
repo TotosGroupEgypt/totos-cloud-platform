@@ -148,7 +148,8 @@ export const App: React.FC = () => {
   const [selectedOrderId, setSelectedOrderId] = useState<string | undefined>(undefined);
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>(undefined);
 
-  const [orders, setOrders] = useState<AmazonOrder[]>(INITIAL_ORDERS);
+  const [orders, setOrders] = useState<AmazonOrder[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>(INITIAL_TASKS);
   const [activities, setActivities] = useState<ActivityEvent[]>(INITIAL_ACTIVITIES);
   const [defaultAssignee, setDefaultAssignee] = useState<string>('محمد علي');
@@ -158,11 +159,25 @@ export const App: React.FC = () => {
     document.documentElement.lang = 'ar';
   }, []);
 
+  const refreshOrders = async () => {
+    setOrdersLoading(true);
+    try {
+      const res = await erpApi.listOrders();
+      setOrders(res.orders);
+    } catch {
+      // Non-amazon users (e.g., HR) simply see empty orders
+      setOrders([]);
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
   // Real Firebase Auth session listener -> verifies profile & live status via /api/me
   useEffect(() => {
     const unsub = onAuthStateChanged(clientAuth, async (fbUser) => {
       if (!fbUser) {
         setCurrentUser(null);
+        setOrders([]);
         setAuthChecked(true);
         return;
       }
@@ -178,6 +193,12 @@ export const App: React.FC = () => {
         setRole(derivedRole);
         if (me.settings?.defaultTaskAssignee) {
           setDefaultAssignee(me.settings.defaultTaskAssignee);
+        }
+        if (
+          me.user.effectivePermissions.includes('admin') ||
+          me.user.effectivePermissions.includes('div_amazon_store')
+        ) {
+          await refreshOrders();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'تعذّر التحقق من صلاحية الحساب';
@@ -208,43 +229,41 @@ export const App: React.FC = () => {
     (t) => t.status === 'Open' || t.status === 'In Progress'
   ).length;
 
-  const handleDecideOrder = (
+  const handleIngestSampleOrders = async () => {
+    try {
+      const res = await erpApi.ingestSampleOrders();
+      setOrders(res.orders);
+      message.success(
+        `تم فحص ${res.emailsScanned} إيميلات: إضافة ${res.created} وتجاهل ${res.duplicatesSkipped} مكرر`
+      );
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'تعذّر سحب نماذج الإيميلات');
+    }
+  };
+
+  const handleDecideOrder = async (
     id: string,
     status: OrderStatus,
     note?: string,
     store?: string
   ) => {
     const target = orders.find((o) => o.id === id);
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === id
-          ? {
-              ...o,
-              status,
-              opsNotes: note !== undefined ? note : o.opsNotes,
-              suggestedStore: store !== undefined ? store : o.suggestedStore,
-              lastUpdated: '2026-12-29 الآن',
-            }
-          : o
-      )
-    );
-    if (target) {
+    if (!target) return;
+    try {
+      const res = await erpApi.decideOrder(id, {
+        decision: status,
+        expectedVersion: Number(target.version || 1),
+        opsNotes: note,
+        suggestedStore: store,
+        opId: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      });
+      setOrders((prev) => prev.map((o) => (o.id === id ? res.order : o)));
       setActivities((prev) => [
         {
           id: `ACT-${Date.now()}`,
           time: 'الآن',
-          actor:
-            role === 'PURCHASE'
-              ? 'فريق المشتريات'
-              : role === 'ADMIN'
-              ? 'الإدارة العامة'
-              : 'فريق التشغيل',
-          role:
-            role === 'PURCHASE'
-              ? 'مسئول المشتريات'
-              : role === 'ADMIN'
-              ? 'الإدارة'
-              : 'فريق التشغيل',
+          actor: currentUser?.name || 'المستخدم',
+          role: currentUser?.teamName || 'فريق التشغيل',
           division: 'متجر أمازون',
           summary: `تحديث الطلب ${target.orderId} إلى «${status}»`,
           tone:
@@ -256,27 +275,51 @@ export const App: React.FC = () => {
         },
         ...prev.slice(0, 6),
       ]);
+    } catch (err) {
+      message.warning(err instanceof Error ? err.message : 'تعذّر حفظ القرار');
+      await refreshOrders();
     }
   };
 
-  const handleBulkDecide = (ids: string[], status: OrderStatus) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        ids.includes(o.id) ? { ...o, status, lastUpdated: '2026-12-29 الآن' } : o
-      )
-    );
-    setActivities((prev) => [
-      {
-        id: `ACT-${Date.now()}`,
-        time: 'الآن',
-        actor: role === 'ADMIN' ? 'الإدارة العامة' : 'فريق التشغيل',
-        role: role === 'ADMIN' ? 'الإدارة' : 'فريق التشغيل',
-        division: 'متجر أمازون',
-        summary: `تحديث جماعي لعدد ${ids.length} طلبات إلى «${status}»`,
-        tone: status === 'ملغي' ? 'danger' : 'success',
-      },
-      ...prev.slice(0, 6),
-    ]);
+  const handleBulkDecide = async (ids: string[], status: OrderStatus) => {
+    const items = ids
+      .map((id) => orders.find((o) => o.id === id))
+      .filter((o): o is AmazonOrder => Boolean(o))
+      .map((o) => ({
+        id: o.id,
+        expectedVersion: Number(o.version || 1),
+        opId: `bulk_${Date.now()}_${o.id}_${Math.random().toString(36).slice(2, 6)}`,
+      }));
+    if (items.length === 0) return;
+
+    try {
+      const res = await erpApi.bulkDecideOrders({ decision: status, items });
+      const updatedMap = new Map(res.updated.map((u) => [u.id, u]));
+      setOrders((prev) => prev.map((o) => updatedMap.get(o.id) ?? o));
+      if (res.conflicts.length > 0) {
+        message.warning(
+          `تم تحديث ${res.updated.length} طلبات، وتعذّر تحديث ${res.conflicts.length} بسبب تضارب قرار سابق`
+        );
+        await refreshOrders();
+      }
+      if (res.updated.length > 0) {
+        setActivities((prev) => [
+          {
+            id: `ACT-${Date.now()}`,
+            time: 'الآن',
+            actor: currentUser?.name || 'المستخدم',
+            role: currentUser?.teamName || 'فريق التشغيل',
+            division: 'متجر أمازون',
+            summary: `تحديث جماعي لعدد ${res.updated.length} طلبات إلى «${status}»`,
+            tone: status === 'ملغي' ? 'danger' : 'success',
+          },
+          ...prev.slice(0, 6),
+        ]);
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'تعذّر تنفيذ القرار الجماعي');
+      await refreshOrders();
+    }
   };
 
   const handleUpdateTaskStatus = (id: string, status: TaskStatus) => {
@@ -957,10 +1000,15 @@ export const App: React.FC = () => {
             {activeRoute === 'amazon-orders' && (
               <AmazonOrdersWebPage
                 orders={orders}
-                simState={simState}
-                onRetry={() => setSimState('ready')}
+                simState={ordersLoading ? 'loading' : simState}
+                onRetry={() => {
+                  setSimState('ready');
+                  refreshOrders();
+                }}
                 onDecideOrder={handleDecideOrder}
                 onBulkDecide={handleBulkDecide}
+                onIngestSamples={handleIngestSampleOrders}
+                onRefreshOrders={refreshOrders}
                 initialSelectedOrderId={selectedOrderId}
               />
             )}
