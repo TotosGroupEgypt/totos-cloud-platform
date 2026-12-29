@@ -18,8 +18,8 @@
   - Active Ruleset: `projects/tuned-algebra-n3zd3/rulesets/2e69a38b-2359-4c35-a34a-3ae295cba439`
   - Updated: `2026-12-29T09:33:55.151143Z`
 - **Cloud Run Service:** `totos-group-platform` (`europe-west2`, Node.js 22 `--no-build`)
-  - **Currently Serving (Phase 3 — LIVE):** Revision `totos-group-platform-00005-kkd` (`Ready: True`, 100% traffic)
-  - **Custom URL:** `https://totos-group-erp.cloud.run` (`/api/health` HTTP 200, `/.well-known/assetlinks.json` HTTP 200 with verified `com.totosgroup.app` SHA-256 fingerprint, 0 JS/CSP errors, 0 horizontal overflow on `1440×900` & `375×812`)
+  - **Currently Serving (Phase 3 — LIVE):** Revision `totos-group-platform-00006-ns4` (`Ready: True`, 100% traffic)
+  - **Custom URL:** `https://totos-group-erp.cloud.run` (`/api/health`, `/logo.png`, `/manifest.webmanifest`, `/.well-known/assetlinks.json` all HTTP 200; Black & Orange Materio/NextAdmin UI + mobile bottom nav + card-based Amazon Orders with zoomable photos)
   - **Default URLs:** `https://totos-group-platform-y3wkmhkrna-nw.a.run.app`, `https://totos-group-platform-343072128866.europe-west2.run.app`
 - **Secret Manager Secrets Mounted (values never stored in git or plaintext env vars):**
   - `totos-integration-sync-secret` → `INTEGRATION_SYNC_SECRET` (`/api/integrations/gmail/ingest`)
@@ -75,14 +75,13 @@ Executed via `node scripts/migrate-from-sheets.mjs --apply` against `https://tot
   - `src/server/routes/integrations.js` — Admin status/config (atomic batch write, fail-closed UI), manual/sample Gmail sync, OIDC-only Cloud Scheduler endpoint, secret-gated ingest, Telegram webhook/test, and dedicated-secret migration endpoint with full allowlist & enum checks.
   - `src/server/services/gmailParser.js` — Single-pass quote-safe RFC 8601 auth clause parser (`parseRfc8601AuthClauses`), topmost `mx.google.com` check, unique `From` enforcement, aligned DMARC/DKIM/SPF, 2FA OTP exclusion, clause-bounded Safe-T negation, Cairo timezone normalization, atomic `create()` dedup with rollback on sync failure, and `-in:drafts -in:sent` OAuth queries.
   - `src/server/services/telegramBot.js` — Fail-closed SHA-256 `constantTimeEquals` webhook secret verification, kill-switch on both messages and `callback_query`, individual `from.id` RBAC + strict `group`/`supergroup` `allowedGroupId`, DM-only routing for sensitive PickUp OTP and custody balances, transactional `ops:` transitions, and safe standby mode.
-- **Client (`src/client/` → `public/app.bundle.js`, `570.9kb`):**
-  - `public/index.html`, `public/styles.css`, `public/.well-known/assetlinks.json` (LIVE with verified SHA-256 fingerprint `3F:4A:F1:88:2E:EF:9A:02:C3:81:C9:04:75:19:CE:43:DB:5C:AE:2A:92:C1:73:8E:3D:44:F3:E3:05:F6:07:E9`), `src/client/app.js`, `src/client/core/{state,utils,api}.js`, `src/client/modules/{core,amazon,scooter,property,lodge}.js`.
+- **Client (`src/client/` → `public/app.bundle.js`, `595.4kb`):**
+  - `public/index.html`, `public/styles.css`, `public/logo.png`, `public/favicon.png`, `public/icon-192.png`, `public/icon-512.png`, `public/manifest.webmanifest`, `public/.well-known/assetlinks.json` (LIVE with verified SHA-256 fingerprint `3F:4A:F1:88:2E:EF:9A:02:C3:81:C9:04:75:19:CE:43:DB:5C:AE:2A:92:C1:73:8E:3D:44:F3:E3:05:F6:07:E9`), `src/client/app.js`, `src/client/core/{icons,state,utils,api}.js`, `src/client/modules/{core,amazon,scooter,property,lodge}.js`.
   - `firebase` client SDK lives in `devDependencies` (bundled at build time); runtime `dependencies` contain only `express` and `firebase-admin`.
 - **Scripts & Native Android App:**
   - `scripts/migrate-from-sheets.mjs` — Read-only Sheets migration using `gsheets readonly read-all` with 429 retry backoff and `pathToFileURL` entrypoint guard.
-  - `android-app/` — Kotlin/Gradle project (`com.totosgroup.app`, `versionCode 54`, `versionName "3.0.0-cloud"`, `compileSdk 35`, `minSdk 24`, `targetSdk 35`, Custom Tabs + allowlisted WebView targeting `https://totos-group-erp.cloud.run`, conditional release signing).
-  - Verified Debug APK: `android-app/app/build/outputs/apk/debug/app-debug.apk` (`3.2M`, gitignored).
-  - Verified Signed Release APK: `android-app/app/build/outputs/apk/release/app-release.apk` (`635K`, R8 minified & resource-shrunk, gitignored, uploaded privately to Google Drive ID `1omdRQnn-Qek6MTQUgx87l846zADDmDsH` as `TotosGroup-v3.0.0-cloud-b54-release.apk`; temporary `.jks` copies securely deleted).
+  - `android-app/` — Kotlin/Gradle full-screen Trusted Web Activity (TWA) project (`com.totosgroup.app`, `versionCode 55`, `versionName "3.1.0-cloud"`, `compileSdk 35`, `minSdk 24`, `targetSdk 35`, Android 11+ `<queries>` for Chrome CustomTabsService, official `mipmap-*` Totos Group icons, targeting `https://totos-group-erp.cloud.run`).
+  - Verified Signed Release APK: `android-app/app/build/outputs/apk/release/app-release.apk` (`772K`, R8 minified & resource-shrunk, gitignored, uploaded privately to Google Drive ID `1njOwGowB6tiFnesPSfYpXoQ81Hx7qv_c` as `TotosGroup-v3.1.0-cloud-b55-release.apk`; temporary `.jks` copies securely deleted).
   - Release signing script: `scripts/build-android-release.sh` (auto-populates `public/.well-known/assetlinks.json` with SHA-256 fingerprint using `$TOTOS_KEYSTORE_PASSWORD`, `$TOTOS_KEY_ALIAS`, `$TOTOS_KEY_PASSWORD`).
 
 ---

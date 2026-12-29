@@ -156,8 +156,37 @@ export function registerAmazonRoutes(app) {
         const canProc = hasPerm(req.user, 'procurement');
         const canRecv = hasPerm(req.user, 'receiving');
 
-        const snap = await db.collection('amazon_orders').orderBy('createdAt', 'desc').limit(300).get();
-        const allOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const [snap, whSnap] = await Promise.all([
+          db.collection('amazon_orders').orderBy('createdAt', 'desc').limit(300).get(),
+          db.collection('amazon_warehouse').limit(400).get(),
+        ]);
+        const whByAsin = new Map();
+        whSnap.docs.forEach((d) => {
+          const w = d.data();
+          const a = cleanStr(w.asin, 20).toUpperCase();
+          if (a && !whByAsin.has(a)) {
+            whByAsin.set(a, { nameAr: cleanStr(w.nameAr, 240), nameEn: cleanStr(w.nameEn, 240) });
+          }
+        });
+        const hasArabic = (s) => /[\u0600-\u06FF]/.test(String(s || ''));
+        const allOrders = snap.docs.map((d) => {
+          const raw = { id: d.id, ...d.data() };
+          const asin = cleanStr(raw.asin, 20).toUpperCase();
+          const whMeta = asin ? whByAsin.get(asin) || {} : {};
+          const fallbackImg = isValidAsin(asin)
+            ? `https://images-eu.ssl-images-amazon.com/images/P/${asin}.01._SCRM_.jpg`
+            : '';
+          const nameAr = cleanStr(raw.nameAr, 240) || whMeta.nameAr || (hasArabic(raw.productName) ? cleanStr(raw.productName, 240) : '');
+          const nameEn = cleanStr(raw.nameEn, 240) || whMeta.nameEn || (!hasArabic(raw.productName) ? cleanStr(raw.productName, 240) : '');
+          return {
+            ...raw,
+            asin,
+            nameAr,
+            nameEn,
+            imageUrl: raw.imageUrl || fallbackImg,
+            amazonUrl: isValidAsin(asin) ? `https://www.amazon.eg/dp/${asin}` : '',
+          };
+        });
 
         let shoppingList = [];
         if (canOps || canProc) {
@@ -171,15 +200,14 @@ export function registerAmazonRoutes(app) {
               const cur = shoppingMap.get(key) || {
                 asin: o.asin,
                 productName: o.productName,
+                nameAr: o.nameAr,
+                nameEn: o.nameEn,
+                amazonUrl: o.amazonUrl,
                 totalQty: 0,
                 orderIds: [],
                 preferredStore: o.preferredStore || 'غير محدد',
                 opsNotes: [],
-                imageUrl:
-                  o.imageUrl ||
-                  (isValidAsin(o.asin)
-                    ? `https://images-eu.ssl-images-amazon.com/images/P/${o.asin}.01._SCRM_.jpg`
-                    : ''),
+                imageUrl: o.imageUrl,
               };
               cur.totalQty += rem;
               cur.orderIds.push(o.orderId);
@@ -209,7 +237,9 @@ export function registerAmazonRoutes(app) {
         return res.status(400).json({ success: false, error: 'رمز ASIN غير صالح.' });
       }
       const orderId = cleanStr(b.orderId, 40) || `MAN-${Date.now().toString().slice(-7)}`;
-      const productName = cleanStr(b.productName, 240);
+      const nameAr = cleanStr(b.nameAr, 240);
+      const nameEn = cleanStr(b.nameEn, 240);
+      const productName = cleanStr(b.productName, 240) || nameAr || nameEn;
       if (!productName) return res.status(400).json({ success: false, error: 'اسم المنتج مطلوب.' });
       if (!isValidHttpsUrl(b.imageUrl)) {
         return res.status(400).json({ success: false, error: 'رابط الصورة يجب أن يبدأ بـ https://' });
@@ -223,6 +253,8 @@ export function registerAmazonRoutes(app) {
         orderId,
         asin,
         productName,
+        nameAr,
+        nameEn,
         qty: clampInt(b.qty, 1, 10000, 1),
         purchasedQty: 0,
         shipBy,
@@ -254,7 +286,7 @@ export function registerAmazonRoutes(app) {
         if (!isValidDocId(req.params.id)) {
           return res.status(400).json({ success: false, error: 'معرّف الطلب غير صالح.' });
         }
-        const { status, opsNotes, preferredStore } = req.body || {};
+        const { status, opsNotes, preferredStore, nameAr, nameEn } = req.body || {};
         if (status !== undefined && !ORDER_STATUSES.includes(status)) {
           return res.status(400).json({ success: false, error: 'حالة الطلب غير صالحة.' });
         }
@@ -280,6 +312,8 @@ export function registerAmazonRoutes(app) {
             ...(status ? { status } : {}),
             ...(isOps && opsNotes !== undefined ? { opsNotes: cleanStr(opsNotes, 400) } : {}),
             ...(isOps && preferredStore !== undefined ? { preferredStore: cleanStr(preferredStore, 100) } : {}),
+            ...(isOps && nameAr !== undefined ? { nameAr: cleanStr(nameAr, 240) } : {}),
+            ...(isOps && nameEn !== undefined ? { nameEn: cleanStr(nameEn, 240) } : {}),
             ...(status === 'مطلوب شراء' ? { purchasedQty: 0 } : {}),
             updatedAt: new Date().toISOString(),
           };

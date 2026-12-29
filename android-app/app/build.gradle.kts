@@ -21,8 +21,8 @@ android {
         applicationId = "com.totosgroup.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 54
-        versionName = "3.0.0-cloud"
+        versionCode = 55
+        versionName = "3.1.0-cloud"
     }
 
     if (hasReleaseSigning) {

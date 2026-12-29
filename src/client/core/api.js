@@ -2,7 +2,9 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -27,6 +29,16 @@ export async function initFirebaseClient() {
   const app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    const redirectRes = await getRedirectResult(auth);
+    if (redirectRes?.user) {
+      toast('تم تسجيل الدخول بنجاح ✅');
+    }
+  } catch (err) {
+    if (err?.code && err.code !== 'auth/no-auth-event') {
+      toast(`تعذر إتمام تسجيل الدخول: ${err.message || err.code}`, true);
+    }
+  }
   return { auth, db };
 }
 
@@ -84,14 +96,29 @@ export async function doGoogleSignIn() {
     return null;
   }
   if (window.self !== window.top) showBrowserSigninFallback();
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
   try {
-    const res = await signInWithPopup(auth, new GoogleAuthProvider());
+    const res = await signInWithPopup(auth, provider);
     toast('تم تسجيل الدخول بنجاح ✅');
     return res.user;
   } catch (err) {
     const code = err?.code || '';
     if (
       code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported'
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return null;
+      } catch (redirErr) {
+        showBrowserSigninFallback();
+        toast(`تعذر تسجيل الدخول: ${redirErr?.message || redirErr?.code || code}`, true);
+        return null;
+      }
+    }
+    if (
       code === 'auth/popup-closed-by-user' ||
       code === 'auth/cancelled-popup-request' ||
       code === 'auth/unauthorized-domain'

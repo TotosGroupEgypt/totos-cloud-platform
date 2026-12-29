@@ -2,5 +2,6 @@
 <resources>
     <color name="totos_orange">#F97316</color>
     <color name="totos_orange_dark">#EA580C</color>
-    <color name="totos_dark">#0F172A</color>
+    <color name="totos_dark">#0E1117</color>
+    <color name="totos_surface">#161B26</color>
 </resources>

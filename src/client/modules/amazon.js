@@ -1,73 +1,285 @@
 import { api, uploadPrivateFile } from '../core/api.js';
+import { icon } from '../core/icons.js';
 import { STATE } from '../core/state.js';
 import { closeModal, esc, openModal, privateFileBtn, toast } from '../core/utils.js';
 
+const OPS_FILTER_TABS = [
+  { id: 'قيد المراجعة', label: 'قيد المراجعة' },
+  { id: 'مطلوب شراء', label: 'مطلوب شراء' },
+  { id: 'تم الشراء', label: 'تم الشراء' },
+  { id: 'متوفر بالمخزن', label: 'متوفر بالمخزن' },
+  { id: 'تم الاستلام بالمخزن', label: 'تم الاستلام بالمخزن' },
+  { id: 'ملغي', label: 'ملغي' },
+  { id: 'ALL', label: 'الكل' },
+];
+
+function statusBadgeClass(st) {
+  if (st === 'مطلوب شراء') return 'b-orange';
+  if (st === 'متوفر بالمخزن' || st === 'تم الاستلام بالمخزن') return 'b-green';
+  if (st === 'تم الشراء') return 'b-blue';
+  if (st === 'ملغي') return 'b-red';
+  return 'b-amber';
+}
+
+function copyText(text, label) {
+  if (!text) return;
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast(`تم نسخ ${label} ✅`)).catch(() => toast(text));
+  } else {
+    toast(text);
+  }
+}
+
 export async function renderOps(root) {
   const data = await api('/api/amazon/orders');
-  root.innerHTML = `
-    <div class="card">
-      <div class="card-head">
-        <h3 class="card-title">طلبات أمازون مصر (${data.orders.length})</h3>
-        <button class="btn btn-primary btn-sm" id="btn-new-ord">+ إضافة طلب يدوي</button>
+  const allOrders = data.orders || [];
+  if (!STATE.opsFilter) STATE.opsFilter = 'قيد المراجعة';
+
+  const draw = () => {
+    const counts = { ALL: allOrders.length };
+    allOrders.forEach((o) => {
+      counts[o.status] = (counts[o.status] || 0) + 1;
+    });
+
+    const q = String(STATE.opsSearch || '').trim().toLowerCase();
+    const filtered = allOrders.filter((o) => {
+      if (STATE.opsFilter !== 'ALL' && o.status !== STATE.opsFilter) return false;
+      if (!q) return true;
+      return (
+        String(o.orderId || '').toLowerCase().includes(q) ||
+        String(o.asin || '').toLowerCase().includes(q) ||
+        String(o.productName || '').toLowerCase().includes(q) ||
+        String(o.nameAr || '').toLowerCase().includes(q) ||
+        String(o.nameEn || '').toLowerCase().includes(q)
+      );
+    });
+
+    root.innerHTML = `
+      <div class="card">
+        <div class="orders-toolbar">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h3 class="card-title">طلبات أمازون والتشغيل</h3>
+            <span class="badge b-orange en">${filtered.length} / ${allOrders.length}</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1; justify-content:flex-end;">
+            <div class="search-input-wrap">
+              ${icon('search', 16)}
+              <input id="ops-search" type="search" placeholder="بحث برقم الأوردر أو ASIN أو اسم المنتج..." value="${esc(STATE.opsSearch || '')}" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-new-ord">${icon('plus', 15)} إضافة طلب يدوي</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          ${OPS_FILTER_TABS.map(
+            (t) => `
+            <button type="button" class="filter-pill ${STATE.opsFilter === t.id ? 'active' : ''}" data-ops-filter="${esc(t.id)}">
+              <span>${esc(t.label)}</span>
+              <span class="pill-count">${counts[t.id] || 0}</span>
+            </button>`
+          ).join('')}
+        </div>
+
+        ${
+          filtered.length
+            ? `<div class="orders-grid">
+                ${filtered
+                  .map((o) => {
+                    const img = o.imageUrl || '';
+                    const nameAr = o.nameAr || '';
+                    const nameEn = o.nameEn || (!nameAr ? o.productName || o.asin : '');
+                    const displayPrimary = nameAr || o.productName || o.asin;
+                    const displaySecondary = nameEn && nameEn !== displayPrimary ? nameEn : '';
+                    const amazonUrl = o.amazonUrl || (o.asin ? `https://www.amazon.eg/dp/${o.asin}` : '');
+                    return `
+                    <article class="order-card">
+                      <div class="order-card-head">
+                        <div class="order-id-line">
+                          <span class="order-id-text">${esc(o.orderId)}</span>
+                          <span class="badge ${statusBadgeClass(o.status)}">${esc(o.status)}</span>
+                        </div>
+                        <div class="order-menu-wrap">
+                          <button type="button" class="order-menu-btn" data-menu-toggle="1" aria-label="خيارات إضافية" title="خيارات إضافية">
+                            ${icon('more', 16)}
+                          </button>
+                          <div class="order-menu-dropdown">
+                            ${
+                              amazonUrl
+                                ? `<a class="order-menu-item" href="${esc(amazonUrl)}" target="_blank" rel="noopener noreferrer">${icon('externalLink', 15)} صفحة المنتج على أمازون</a>
+                                   <button type="button" class="order-menu-item" data-copy="${esc(amazonUrl)}" data-copy-lbl="رابط المنتج">${icon('copy', 15)} نسخ رابط المنتج</button>`
+                                : ''
+                            }
+                            ${o.asin ? `<button type="button" class="order-menu-item" data-copy="${esc(o.asin)}" data-copy-lbl="ASIN">${icon('copy', 15)} نسخ رمز ASIN</button>` : ''}
+                            <button type="button" class="order-menu-item" data-copy="${esc(o.orderId)}" data-copy-lbl="رقم الأوردر">${icon('copy', 15)} نسخ رقم الأوردر</button>
+                            <button type="button" class="order-menu-item" data-edit-ord="${esc(o.id)}">${icon('edit', 15)} تعديل الاسم والملاحظات</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="order-body">
+                        <div class="order-thumb-wrap" ${
+                          img
+                            ? `data-zoom-img="${esc(img)}" data-zoom-ar="${esc(nameAr || displayPrimary)}" data-zoom-en="${esc(nameEn)}" data-zoom-asin="${esc(o.asin)}" data-zoom-url="${esc(amazonUrl)}" title="اضغط لتكبير الصورة"`
+                            : ''
+                        }>
+                          ${
+                            img
+                              ? `<img class="order-thumb" src="${esc(img)}" alt="${esc(displayPrimary)}" loading="lazy" />
+                                 <span class="order-zoom-badge">${icon('zoomIn', 13)}</span>`
+                              : `<span style="color:var(--muted); font-size:11px;">لا توجد صورة</span>`
+                          }
+                        </div>
+
+                        <div class="order-info">
+                          <div class="order-name-ar">${esc(displayPrimary)}</div>
+                          ${displaySecondary ? `<div class="order-name-en">${esc(displaySecondary)}</div>` : ''}
+                          <div class="order-meta-chips">
+                            ${o.asin ? `<span class="badge en">ASIN: ${esc(o.asin)}</span>` : ''}
+                            <span class="badge b-orange en">Qty: ×${esc(o.qty)}</span>
+                            ${o.shipBy ? `<span class="badge en">Ship: ${esc(o.shipBy)}</span>` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      ${o.opsNotes ? `<div class="order-note-line">${esc(o.opsNotes)}</div>` : ''}
+
+                      <div class="order-actions">
+                        <button type="button" class="btn btn-success" data-dec="متوفر بالمخزن" data-id="${esc(o.id)}">${icon('check', 14)} بالمخزن</button>
+                        <button type="button" class="btn btn-primary" data-dec="مطلوب شراء" data-id="${esc(o.id)}">${icon('cart', 14)} مطلوب شراء</button>
+                        <button type="button" class="btn btn-danger" data-dec="ملغي" data-id="${esc(o.id)}">${icon('x', 14)} إلغاء</button>
+                      </div>
+                    </article>`;
+                  })
+                  .join('')}
+              </div>`
+            : `<div style="text-align:center; padding:36px 16px; color:var(--muted);">
+                ${
+                  STATE.opsFilter === 'قيد المراجعة'
+                    ? 'لا توجد طلبات قيد المراجعة حالياً — جميع الطلبات تم اتخاذ قرار بشأنها ✅'
+                    : 'لا توجد طلبات مطابقة للتصفية الحالية.'
+                }
+              </div>`
+        }
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>صورة</th><th>الأوردر / ASIN</th><th>المنتج</th><th>الكمية</th><th>الشحن قبل</th><th>الحالة</th><th>قرار التشغيل</th></tr></thead>
-          <tbody>
-            ${
-              data.orders.length
-                ? data.orders
-                    .map(
-                      (o) => `<tr>
-                        <td>${o.imageUrl ? `<img class="product-thumb" src="${esc(o.imageUrl)}" alt="" />` : '—'}</td>
-                        <td class="en"><strong>${esc(o.orderId)}</strong><br/><span style="color:var(--muted);">${esc(o.asin)}</span></td>
-                        <td>${esc(o.productName)}</td>
-                        <td class="num">${esc(o.qty)}</td>
-                        <td class="en">${esc(o.shipBy)}</td>
-                        <td><span class="badge ${o.status === 'مطلوب شراء' ? 'b-orange' : o.status === 'متوفر بالمخزن' || o.status === 'تم الاستلام بالمخزن' ? 'b-green' : 'b-amber'}">${esc(o.status)}</span></td>
-                        <td class="actions-row" style="white-space:nowrap;">
-                          <button class="btn btn-sm" data-dec="متوفر بالمخزن" data-id="${esc(o.id)}">بالمخزن</button>
-                          <button class="btn btn-sm btn-primary" data-dec="مطلوب شراء" data-id="${esc(o.id)}">شراء</button>
-                          <button class="btn btn-sm btn-danger" data-dec="ملغي" data-id="${esc(o.id)}">إلغاء</button>
-                        </td>
-                      </tr>`
-                    )
-                    .join('')
-                : '<tr><td colspan="7" style="color:var(--muted);">لا توجد طلبات مسجّلة بعد.</td></tr>'
-            }
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
-  root.querySelector('#btn-new-ord').onclick = () => {
-    openModal(`
-      <div class="card-head"><h3 class="card-title">إضافة طلب أمازون</h3><button type="button" class="btn btn-sm" data-close-modal="1">إغلاق</button></div>
-      <form id="ord-form" class="grid-2">
-        <div class="field"><label>رقم الأوردر</label><input name="orderId" placeholder="408-..." /></div>
-        <div class="field"><label>ASIN</label><input name="asin" placeholder="B0..." /></div>
-        <div class="field" style="grid-column:1/-1;"><label>اسم المنتج</label><input name="productName" required /></div>
-        <div class="field"><label>الكمية</label><input name="qty" type="number" value="1" min="1" /></div>
-        <div class="field"><label>تاريخ الشحن</label><input name="shipBy" type="date" value="${esc(STATE.bootstrap?.today || '')}" /></div>
-        <div class="field" style="grid-column:1/-1;"><label>ملاحظات التشغيل</label><input name="opsNotes" /></div>
-        <button class="btn btn-primary" style="grid-column:1/-1; justify-content:center;" type="submit">حفظ الطلب</button>
-      </form>
-    `);
-    document.getElementById('ord-form').onsubmit = async (ev) => {
-      ev.preventDefault();
-      await api('/api/amazon/orders', { method: 'POST', body: Object.fromEntries(new FormData(ev.target).entries()) });
-      closeModal();
-      toast('تم إضافة الطلب ✅');
-      renderOps(root);
+    `;
+
+    root.querySelectorAll('[data-ops-filter]').forEach((b) => {
+      b.onclick = () => {
+        STATE.opsFilter = b.dataset.opsFilter;
+        draw();
+      };
+    });
+
+    const searchInput = root.querySelector('#ops-search');
+    if (searchInput) {
+      searchInput.oninput = (ev) => {
+        STATE.opsSearch = ev.target.value;
+        draw();
+        const restored = root.querySelector('#ops-search');
+        if (restored) {
+          restored.focus();
+          restored.setSelectionRange(restored.value.length, restored.value.length);
+        }
+      };
+    }
+
+    root.querySelectorAll('[data-menu-toggle]').forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const wrap = btn.closest('.order-menu-wrap');
+        const wasOpen = wrap.classList.contains('open');
+        root.querySelectorAll('.order-menu-wrap.open').forEach((w) => w.classList.remove('open'));
+        if (!wasOpen) wrap.classList.add('open');
+      };
+    });
+
+    root.querySelectorAll('[data-copy]').forEach((btn) => {
+      btn.onclick = () => {
+        copyText(btn.dataset.copy, btn.dataset.copyLbl || 'النص');
+        btn.closest('.order-menu-wrap')?.classList.remove('open');
+      };
+    });
+
+    root.querySelectorAll('[data-edit-ord]').forEach((btn) => {
+      btn.onclick = () => {
+        const ord = allOrders.find((x) => x.id === btn.dataset.editOrd);
+        if (!ord) return;
+        btn.closest('.order-menu-wrap')?.classList.remove('open');
+        openModal(`
+          <div class="card-head"><h3 class="card-title">تعديل بيانات الطلب (${esc(ord.orderId)})</h3><button type="button" class="btn btn-sm" data-close-modal="1">إغلاق</button></div>
+          <form id="edit-ord-form" class="grid-2">
+            <div class="field" style="grid-column:1/-1;"><label>اسم المنتج (بالعربية)</label><input name="nameAr" value="${esc(ord.nameAr || '')}" placeholder="اسم المنتج بالعربي" /></div>
+            <div class="field" style="grid-column:1/-1;"><label>Product Name (English)</label><input name="nameEn" dir="ltr" value="${esc(ord.nameEn || '')}" placeholder="English product name" /></div>
+            <div class="field"><label>المتجر المفضل</label><input name="preferredStore" value="${esc(ord.preferredStore || '')}" /></div>
+            <div class="field"><label>ملاحظات التشغيل</label><input name="opsNotes" value="${esc(ord.opsNotes || '')}" /></div>
+            <button class="btn btn-primary" style="grid-column:1/-1; justify-content:center;" type="submit">حفظ التعديلات</button>
+          </form>
+        `);
+        document.getElementById('edit-ord-form').onsubmit = async (ev) => {
+          ev.preventDefault();
+          const body = Object.fromEntries(new FormData(ev.target).entries());
+          try {
+            await api(`/api/amazon/orders/${encodeURIComponent(ord.id)}/decision`, { method: 'PATCH', body });
+            closeModal();
+            toast('تم تحديث بيانات الطلب ✅');
+            renderOps(root);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        };
+      };
+    });
+
+    root.querySelector('#btn-new-ord').onclick = () => {
+      openModal(`
+        <div class="card-head"><h3 class="card-title">إضافة طلب أمازون</h3><button type="button" class="btn btn-sm" data-close-modal="1">إغلاق</button></div>
+        <form id="ord-form" class="grid-2">
+          <div class="field"><label>رقم الأوردر</label><input name="orderId" placeholder="408-..." /></div>
+          <div class="field"><label>ASIN</label><input name="asin" placeholder="B0..." /></div>
+          <div class="field" style="grid-column:1/-1;"><label>اسم المنتج (بالعربية)</label><input name="nameAr" placeholder="الاسم بالعربي" /></div>
+          <div class="field" style="grid-column:1/-1;"><label>Product Name (English)</label><input name="nameEn" dir="ltr" placeholder="Product Name in English" /></div>
+          <div class="field"><label>الكمية</label><input name="qty" type="number" value="1" min="1" /></div>
+          <div class="field"><label>تاريخ الشحن</label><input name="shipBy" type="date" value="${esc(STATE.bootstrap?.today || '')}" /></div>
+          <div class="field" style="grid-column:1/-1;"><label>ملاحظات التشغيل</label><input name="opsNotes" /></div>
+          <button class="btn btn-primary" style="grid-column:1/-1; justify-content:center;" type="submit">حفظ الطلب</button>
+        </form>
+      `);
+      document.getElementById('ord-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const raw = Object.fromEntries(new FormData(ev.target).entries());
+        raw.productName = raw.nameAr || raw.nameEn || '';
+        if (!raw.productName) {
+          toast('يرجى إدخال اسم المنتج بالعربية أو الإنجليزية.', true);
+          return;
+        }
+        try {
+          await api('/api/amazon/orders', { method: 'POST', body: raw });
+          closeModal();
+          toast('تم إضافة الطلب ✅');
+          renderOps(root);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
     };
+
+    root.querySelectorAll('[data-dec]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/amazon/orders/${encodeURIComponent(b.dataset.id)}/decision`, {
+            method: 'PATCH',
+            body: { status: b.dataset.dec },
+          });
+          toast(`تم تحويل الحالة إلى ${b.dataset.dec} ✅`);
+          renderOps(root);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
+    });
   };
-  root.querySelectorAll('[data-dec]').forEach((b) => {
-    b.onclick = async () => {
-      await api(`/api/amazon/orders/${encodeURIComponent(b.dataset.id)}/decision`, { method: 'PATCH', body: { status: b.dataset.dec } });
-      toast(`تم تحويل الحالة إلى ${b.dataset.dec} ✅`);
-      renderOps(root);
-    };
-  });
+
+  draw();
 }
 
 export async function renderShopping(root) {
@@ -85,12 +297,19 @@ export async function renderShopping(root) {
                 ? list
                     .map(
                       (it) => `<tr>
-                        <td>${it.imageUrl ? `<img class="product-thumb" src="${esc(it.imageUrl)}" alt="" />` : '—'}</td>
+                        <td>${
+                          it.imageUrl
+                            ? `<img class="product-thumb" src="${esc(it.imageUrl)}" alt="" data-zoom-img="${esc(it.imageUrl)}" data-zoom-ar="${esc(it.nameAr || it.productName)}" data-zoom-en="${esc(it.nameEn || '')}" data-zoom-asin="${esc(it.asin)}" data-zoom-url="${esc(it.amazonUrl || '')}" />`
+                            : '—'
+                        }</td>
                         <td class="en">${esc(it.asin)}</td>
-                        <td><strong>${esc(it.productName)}</strong></td>
+                        <td>
+                          <strong>${esc(it.nameAr || it.productName)}</strong>
+                          ${it.nameEn && it.nameEn !== (it.nameAr || it.productName) ? `<div class="order-name-en">${esc(it.nameEn)}</div>` : ''}
+                        </td>
                         <td class="num"><strong>${esc(it.totalQty)}</strong></td>
                         <td class="en" style="font-size:11.5px;">${esc(it.orderIds.join(', '))}</td>
-                        <td><button class="btn btn-sm btn-primary" data-buy="${esc(it.asin)}" data-qty="${esc(it.totalQty)}">✓ تم الشراء</button></td>
+                        <td><button type="button" class="btn btn-sm btn-primary" data-buy="${esc(it.asin)}" data-qty="${esc(it.totalQty)}">${icon('check', 14)} تم الشراء</button></td>
                       </tr>`
                     )
                     .join('')
@@ -103,12 +322,16 @@ export async function renderShopping(root) {
   `;
   root.querySelectorAll('[data-buy]').forEach((b) => {
     b.onclick = async () => {
-      await api('/api/amazon/shopping/purchase', {
-        method: 'POST',
-        body: { asin: b.dataset.buy, qty: Number(b.dataset.qty) },
-      });
-      toast('تم تأكيد الشراء بواسطة مسئول المشتريات ✅');
-      renderShopping(root);
+      try {
+        await api('/api/amazon/shopping/purchase', {
+          method: 'POST',
+          body: { asin: b.dataset.buy, qty: Number(b.dataset.qty) },
+        });
+        toast('تم تأكيد الشراء بواسطة مسئول المشتريات ✅');
+        renderShopping(root);
+      } catch (err) {
+        toast(err.message, true);
+      }
     };
   });
 }
