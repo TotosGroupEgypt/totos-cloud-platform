@@ -1,0 +1,140 @@
+rules_version = '2';
+
+// =============================================================================
+// Totos Group ERP v2 — Cloud Firestore Security Rules
+// =============================================================================
+//
+// Architecture: Backend-Authoritative (Zero Direct Client Access)
+// -----------------------------------------------------------------------------
+// All reads and writes to Cloud Firestore MUST flow exclusively through the
+// Cloud Run backend service using the Firebase Admin SDK (`firebase-admin`),
+// which authenticates via Google Cloud IAM and bypasses client-side Security
+// Rules.
+//
+// Direct access from any client SDK (Web, Android/Capacitor, iOS, or REST API
+// using end-user Firebase Auth ID tokens) is UNCONDITIONALLY DENIED for both
+// unauthenticated and authenticated users across all collections, documents,
+// and subcollections.
+//
+// Principal Access Matrix:
+//   - Unauthenticated client          : DENY ALL (read, write)
+//   - Authenticated Firebase Auth user: DENY ALL (read, write)
+//   - Cloud Run backend (Admin SDK)   : Full authoritative access via IAM
+//
+// =============================================================================
+// Assumed Data Model (Managed Exclusively by Cloud Run Backend)
+// =============================================================================
+//
+// Collection: users
+// Document ID: {userId} (e.g., usr-*, or Firebase Auth UID)
+// Fields (contains PII — email, phone):
+//   - id: string (required, immutable)
+//   - email: string (required, unique, PII)
+//   - name: string (required)
+//   - teamCode: string (required, references roles/{roleCode})
+//   - division: string (required)
+//   - status: string (required, enum: ['نشط', 'موقوف'])
+//   - phone: string (optional, PII)
+//   - notes: string (optional)
+//   - customPermissions: list<string> | null (optional, RBAC override)
+//   - lastLogin: string | timestamp (optional)
+//   - updatedAt: string | timestamp (required)
+//
+// Collection: roles
+// Document ID: {roleCode} (e.g., ADMIN, OPS, PURCHASE, HR, DRIVERS)
+// Fields:
+//   - code: string (required, immutable)
+//   - name: string (required)
+//   - division: string (required)
+//   - permissions: list<string> (required, catalog keys)
+//   - isSystem: bool (required)
+//
+// Collection: settings
+// Document ID: {settingId}
+// Fields:
+//   - System, division, and operational configuration documents.
+//
+// Collection: audit_logs
+// Document ID: {logId}
+// Fields:
+//   - Append-only immutable audit trail written exclusively by Cloud Run.
+//
+// Collection: orders
+// Document ID: {orderId}
+// Fields:
+//   - Operational, Amazon Store, and procurement order records.
+//
+// Collection: tasks
+// Document ID: {taskId}
+// Fields:
+//   - Task calendar, PickUp, Safe-T, and operational follow-up records.
+//
+// Future Collections (e.g., fleet, inventory, receiving, property, lodge):
+//   - Automatically denied by the catch-all recursive wildcard below.
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Users & PII (managed exclusively by Cloud Run backend)
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // RBAC Roles & Permission Catalogs (managed exclusively by Cloud Run backend)
+    match /roles/{roleId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // System & Division Settings (managed exclusively by Cloud Run backend)
+    match /settings/{settingId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Immutable Audit Logs (append-only via Cloud Run backend)
+    match /audit_logs/{logId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Orders & Procurement Records (managed exclusively by Cloud Run backend)
+    match /orders/{orderId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Tasks & Follow-up Records (managed exclusively by Cloud Run backend)
+    match /tasks/{taskId} {
+      allow read, write: if false;
+
+      match /{subcollection=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // Default Deny Catch-All: Unconditionally deny all client access to any
+    // other or future collection, document, or nested subcollection.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.emulator-data/
+*.log
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+*.apk
+*.jks
+.env
+.env.local

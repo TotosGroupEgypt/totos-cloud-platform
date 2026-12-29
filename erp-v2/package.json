@@ -1,0 +1,37 @@
+{
+  "name": "totos-group-erp-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode emulator --port 5173 --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "build:emulator": "tsc --noEmit && vite build --mode emulator",
+    "preview": "vite preview --port 4173 --host 0.0.0.0",
+    "emulators": "npx -y firebase-tools@14 emulators:start --project demo-totos-erp --import=./.emulator-data --export-on-exit=./.emulator-data",
+    "server": "node server/index.mjs",
+    "test:rules": "node server/test-rules.mjs",
+    "test:phase1": "node server/test-phase1.mjs",
+    "typecheck": "tsc --noEmit",
+    "cap:sync": "cap sync"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.6.1",
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.0",
+    "antd": "^5.24.6",
+    "dayjs": "^1.11.13",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1"
+  }
+}
