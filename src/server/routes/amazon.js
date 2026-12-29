@@ -28,6 +28,14 @@ import {
 const VALID_WH_ACTIONS = new Set(['IN', 'OUT', 'DAMAGE', 'RETURN_GOOD', 'RETURN_DAMAGED']);
 const RECEIVING_ALLOWED_STATUSES = new Set(['تم الاستلام بالمخزن', 'مطلوب شراء']);
 const VALID_MGMT_TABS = new Set(['safet', 'task_calendar', 'returns', 'deduction', 'pickup', 'products']);
+const VALID_STATUS_BY_TAB = {
+  safet: SAFET_STATUSES,
+  pickup: ['Pending', 'Done', 'Day Off'],
+  returns: ['Pending Confirmation', 'Confirmed', 'Delivered', 'Returned'],
+  task_calendar: ['Pending', 'In Progress', 'Done', 'Cancelled'],
+  deduction: ['Pending', 'Resolved', 'Disputed', 'Closed'],
+  products: ['Active', 'Inactive', 'Out of Stock'],
+};
 
 async function commitUpdatesChunked(updates) {
   for (let i = 0; i < updates.length; i += 450) {
@@ -40,7 +48,7 @@ async function commitUpdatesChunked(updates) {
   }
 }
 
-async function syncRefusedDeliveryTask(orderId, deductionDate, actor) {
+export async function syncRefusedDeliveryTask(orderId, deductionDate, actor) {
   if (!orderId) return;
   const followUpDate = addDaysIso(deductionDate || cairoTodayIso(), 21);
   const daysPassed = Math.max(0, -(daysBetweenIso(deductionDate || cairoTodayIso()) ?? 0));
@@ -63,7 +71,7 @@ async function syncRefusedDeliveryTask(orderId, deductionDate, actor) {
     date: followUpDate,
     status,
     priority: daysPassed >= 21 ? 'High' : 'Medium',
-    assignedTo: actor.name || 'Mohamed',
+    assignedTo: actor?.name || 'Mohamed',
     note,
     updatedAt: new Date().toISOString(),
   };
@@ -71,7 +79,7 @@ async function syncRefusedDeliveryTask(orderId, deductionDate, actor) {
   else await existing.docs[0].ref.update(payload);
 }
 
-async function syncSafeTLifecycle(orderId, safetStatus, followUpDate, claimId, actor) {
+export async function syncSafeTLifecycle(orderId, safetStatus, followUpDate, claimId, actor) {
   if (!orderId) return;
   const tasksSnap = await db
     .collection('amazon_mgmt2027')
@@ -431,12 +439,18 @@ export function registerAmazonRoutes(app) {
           tx.get(db.collection('amazon_custody').where('status', '==', 'مفتوحة / جارية').limit(1)),
           verifyPrivateFileLink(req.body?.proofFileId, 'totos_amazon_store', 'procurement', req.user, tx),
         ]);
-        if (openSnap.empty) throw new Error('لا توجد عهدة مفتوحة حالياً.');
+        if (openSnap.empty) {
+          const e = new Error('لا توجد عهدة مفتوحة حالياً.');
+          e.statusCode = 409;
+          throw e;
+        }
         const doc = openSnap.docs[0];
         const d = doc.data();
         const curExpenses = Array.isArray(d.expenses) ? d.expenses : [];
         if (curExpenses.length >= 200) {
-          throw new Error('تم الوصول للحد الأقصى لعدد الريسيتات في العهدة الحالية؛ يرجى تسوية العهدة وفتح أخرى.');
+          const e = new Error('تم الوصول للحد الأقصى لعدد الريسيتات في العهدة الحالية؛ يرجى تسوية العهدة وفتح أخرى.');
+          e.statusCode = 400;
+          throw e;
         }
         const newSpent = Number((toNum(d.totalSpent, 0) + amount).toFixed(2));
         const newRem = Number((toNum(d.cashReceived, 0) - newSpent).toFixed(2));
@@ -463,7 +477,8 @@ export function registerAmazonRoutes(app) {
       );
       res.json({ success: true, ...updated });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'amazon_custody_expense', err);
     }
   });
 
@@ -486,6 +501,10 @@ export function registerAmazonRoutes(app) {
       }
       const nameAr = cleanStr(b.nameAr, 200);
       if (!nameAr) return res.status(400).json({ success: false, error: 'اسم المنتج مطلوب.' });
+      const asin = cleanStr(b.asin, 20).toUpperCase();
+      if (asin && !isValidAsin(asin)) {
+        return res.status(400).json({ success: false, error: 'صيغة ASIN غير صالحة.' });
+      }
       const stock = clampInt(b.stock, 0, 1000000, 0);
       const reorderLevel = clampInt(b.reorderLevel, 0, 1000000, 3);
       const status = stock <= 0 ? 'نافد' : stock <= reorderLevel ? 'منخفض' : 'متوفر';
@@ -494,7 +513,7 @@ export function registerAmazonRoutes(app) {
         nameAr,
         nameEn: cleanStr(b.nameEn, 200),
         barcode: cleanStr(b.barcode, 60),
-        asin: cleanStr(b.asin, 20).toUpperCase(),
+        asin,
         shelf: cleanStr(b.shelf || 'A1', 30).toUpperCase(),
         stock,
         reorderLevel,
@@ -524,7 +543,11 @@ export function registerAmazonRoutes(app) {
       const ref = db.collection('amazon_warehouse').doc(cleanSku);
       const out = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
-        if (!snap.exists) throw new Error('الصنف غير موجود في المخزن.');
+        if (!snap.exists) {
+          const e = new Error('الصنف غير موجود في المخزن.');
+          e.statusCode = 404;
+          throw e;
+        }
         const d = snap.data();
         let delta = 0;
         if (action === 'IN' || action === 'RETURN_GOOD') delta = count;
@@ -543,7 +566,8 @@ export function registerAmazonRoutes(app) {
       );
       res.json({ success: true, ...out });
     } catch (err) {
-      res.status(400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'amazon_warehouse_move', err);
     }
   });
 
@@ -656,44 +680,74 @@ export function registerAmazonRoutes(app) {
           error: 'يوم الجمعة إجازة رسمية (Day Off) ولا يُسجّل فيه PickUp.',
         });
       }
-      const status = cleanStr(b.status, 40) || (tab === 'safet' ? 'Open' : 'Pending');
-      if (tab === 'safet' && !SAFET_STATUSES.includes(status)) {
-        return res.status(400).json({ success: false, error: 'حالة Safe-T غير صالحة.' });
+      const defaultStatus =
+        tab === 'safet' ? 'Open' : tab === 'returns' ? 'Pending Confirmation' : tab === 'products' ? 'Active' : 'Pending';
+      const status = cleanStr(b.status, 40) || defaultStatus;
+      if (!VALID_STATUS_BY_TAB[tab].includes(status)) {
+        return res.status(400).json({ success: false, error: 'حالة السجل غير صالحة لهذا التبويب.' });
       }
       const cleanScanned = Array.isArray(b.ordersScanned)
         ? b.ordersScanned.map((x) => cleanStr(x, 40)).filter(Boolean).slice(0, 200)
         : [];
+      const finalConfirmed = tab === 'returns' ? Boolean(b.confirmed) || status === 'Confirmed' : false;
+      const finalStatus = tab === 'returns' && finalConfirmed ? 'Confirmed' : status;
       const rec = {
         tab,
         orderId: cleanStr(b.orderId, 40),
         claimId: cleanStr(b.claimId, 40),
         title: cleanStr(b.title, 240),
         date: baseDate,
-        status,
+        status: finalStatus,
         assignedTo: cleanStr(b.assignedTo || req.user.name || 'Mohamed', 100),
         note: cleanStr(b.note, 500),
         refundReason: cleanStr(b.refundReason, 120),
         otp: cleanStr(b.otp, 20),
-        confirmed: tab === 'returns' ? Boolean(b.confirmed) : false,
+        confirmed: finalConfirmed,
         itemCost: clampNum(b.itemCost, 0, 10000000, 0),
         sellingPrice: clampNum(b.sellingPrice, 0, 10000000, 0),
         ordersScanned: cleanScanned,
         updatedAt: new Date().toISOString(),
       };
-      const ref = await db.collection('amazon_mgmt2027').add(rec);
-      if (tab === 'deduction' && /refused\s*delivery/i.test(rec.refundReason)) {
-        await syncRefusedDeliveryTask(rec.orderId, rec.date, req.user);
+      let ref;
+      let savedRec = rec;
+      if (tab === 'pickup') {
+        ref = db.collection('amazon_mgmt2027').doc(`pickup_${baseDate}`);
+        savedRec = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const cur = snap.exists ? snap.data() : {};
+          const merged = {
+            ...rec,
+            note: b.note !== undefined ? rec.note : cur.note || '',
+            assignedTo: b.assignedTo !== undefined ? rec.assignedTo : cur.assignedTo || rec.assignedTo,
+            title: b.title !== undefined ? rec.title : cur.title || '',
+            orderId: b.orderId !== undefined ? rec.orderId : cur.orderId || '',
+            claimId: b.claimId !== undefined ? rec.claimId : cur.claimId || '',
+            returnsCount:
+              b.returnsCount !== undefined ? clampInt(b.returnsCount, 0, 500, 0) : cur.returnsCount || 0,
+            otp: b.otp !== undefined ? rec.otp : cur.otp || '',
+            ordersScanned:
+              Array.isArray(b.ordersScanned) ? cleanScanned : Array.isArray(cur.ordersScanned) ? cur.ordersScanned : [],
+            status: b.status !== undefined ? status : cur.status || 'Pending',
+          };
+          tx.set(ref, merged, { merge: true });
+          return merged;
+        });
+      } else {
+        ref = await db.collection('amazon_mgmt2027').add(rec);
+      }
+      if (tab === 'deduction' && /refused\s*delivery/i.test(savedRec.refundReason)) {
+        await syncRefusedDeliveryTask(savedRec.orderId, savedRec.date, req.user);
       }
       if (tab === 'safet') {
-        await syncSafeTLifecycle(rec.orderId, rec.status, rec.date, rec.claimId, req.user);
+        await syncSafeTLifecycle(savedRec.orderId, savedRec.status, savedRec.date, savedRec.claimId, req.user);
       }
       await recordAudit(
         req.user,
         'totos_amazon_store',
         `mgmt2027_create_${tab}`,
-        `إضافة سجل ${tab}: ${rec.orderId || rec.title}`
+        `إضافة سجل ${tab}: ${savedRec.orderId || savedRec.title}`
       );
-      res.json({ success: true, id: ref.id, record: { id: ref.id, ...rec } });
+      res.json({ success: true, id: ref.id, record: { id: ref.id, ...savedRec } });
     } catch (err) {
       return sendServerError(res, 'amazon_mgmt_post', err);
     }
@@ -705,53 +759,75 @@ export function registerAmazonRoutes(app) {
         return res.status(400).json({ success: false, error: 'معرّف السجل غير صالح.' });
       }
       const ref = db.collection('amazon_mgmt2027').doc(req.params.id);
-      const snap = await ref.get();
-      if (!snap.exists) return res.status(404).json({ success: false, error: 'السجل غير موجود.' });
-      const cur = snap.data();
-      if (cur.tab !== 'pickup' && !hasPerm(req.user, 'mgmt2027', 'ops')) {
-        return res.status(403).json({ success: false, error: 'ليست لديك صلاحية تعديل هذا التبويب.' });
-      }
-
       const b = req.body || {};
-      const patch = { updatedAt: new Date().toISOString() };
-      if (b.status !== undefined) {
-        const nextStatus = cleanStr(b.status, 40);
-        if (cur.tab === 'safet' && !SAFET_STATUSES.includes(nextStatus)) {
-          return res.status(400).json({ success: false, error: 'حالة Safe-T غير صالحة.' });
-        }
-        patch.status = nextStatus;
-      }
-      if (b.date !== undefined) {
-        const nextDate = cleanStr(b.date, 20);
-        if (!isValidIsoDate(nextDate)) {
-          return res.status(400).json({ success: false, error: 'التاريخ غير صالح (YYYY-MM-DD).' });
-        }
-        if (cur.tab === 'pickup' && isCairoFriday(nextDate)) {
-          return res.status(400).json({
-            success: false,
-            error: 'يوم الجمعة إجازة رسمية (Day Off) ولا يُسجّل فيه PickUp.',
-          });
-        }
-        patch.date = nextDate;
-        if (
-          cur.tab === 'safet' &&
-          !['Granted', 'Denied'].includes(patch.status || cur.status) &&
-          patch.date !== cur.date
-        ) {
-          patch.status = 'Under Review';
-        }
-      }
-      if (b.note !== undefined) patch.note = cleanStr(b.note, 500);
-      if (cur.tab === 'returns' && b.confirmed !== undefined) {
-        patch.confirmed = Boolean(b.confirmed);
-        patch.status = patch.confirmed ? 'Confirmed' : 'Pending Confirmation';
-      }
-      if (cur.tab === 'pickup' && b.otp !== undefined) patch.otp = cleanStr(b.otp, 20);
-      if (cur.tab === 'pickup' && Array.isArray(b.ordersScanned)) {
-        patch.ordersScanned = b.ordersScanned.map((x) => cleanStr(x, 40)).filter(Boolean).slice(0, 200);
-      }
 
-      await ref.update(patch);
+      const { cur, patch } = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) {
+          const e = new Error('السجل غير موجود.');
+          e.statusCode = 404;
+          throw e;
+        }
+        const curData = snap.data();
+        if (curData.tab !== 'pickup' && !hasPerm(req.user, 'mgmt2027', 'ops')) {
+          const e = new Error('ليست لديك صلاحية تعديل هذا التبويب.');
+          e.statusCode = 403;
+          throw e;
+        }
+
+        const nextPatch = { updatedAt: new Date().toISOString() };
+        if (b.status !== undefined) {
+          const nextStatus = cleanStr(b.status, 40);
+          const allowed = VALID_STATUS_BY_TAB[curData.tab];
+          if (!allowed || !allowed.includes(nextStatus)) {
+            const e = new Error('حالة السجل غير صالحة لهذا التبويب.');
+            e.statusCode = 400;
+            throw e;
+          }
+          nextPatch.status = nextStatus;
+        }
+        if (b.date !== undefined) {
+          const nextDate = cleanStr(b.date, 20);
+          if (!isValidIsoDate(nextDate)) {
+            const e = new Error('التاريخ غير صالح (YYYY-MM-DD).');
+            e.statusCode = 400;
+            throw e;
+          }
+          if (curData.tab === 'pickup') {
+            const e = new Error('لا يمكن تغيير تاريخ سجل PickUp؛ أنشئ سجلاً للتاريخ المطلوب مباشرة.');
+            e.statusCode = 400;
+            throw e;
+          }
+          nextPatch.date = nextDate;
+          if (
+            curData.tab === 'safet' &&
+            !['Granted', 'Denied'].includes(nextPatch.status || curData.status) &&
+            nextPatch.date !== curData.date
+          ) {
+            nextPatch.status = 'Under Review';
+          }
+        }
+        if (b.note !== undefined) nextPatch.note = cleanStr(b.note, 500);
+        if (curData.tab === 'returns') {
+          if (nextPatch.status === 'Confirmed') {
+            nextPatch.confirmed = true;
+          } else if (nextPatch.status !== undefined && b.confirmed === undefined) {
+            nextPatch.confirmed = false;
+          }
+          if (b.confirmed !== undefined) {
+            nextPatch.confirmed = Boolean(b.confirmed);
+            nextPatch.status = nextPatch.confirmed ? 'Confirmed' : 'Pending Confirmation';
+          }
+        }
+        if (curData.tab === 'pickup' && b.otp !== undefined) nextPatch.otp = cleanStr(b.otp, 20);
+        if (curData.tab === 'pickup' && Array.isArray(b.ordersScanned)) {
+          nextPatch.ordersScanned = b.ordersScanned.map((x) => cleanStr(x, 40)).filter(Boolean).slice(0, 200);
+        }
+
+        tx.update(ref, nextPatch);
+        return { cur: curData, patch: nextPatch };
+      });
+
       if (cur.tab === 'safet') {
         await syncSafeTLifecycle(cur.orderId, patch.status || cur.status, patch.date || cur.date, cur.claimId, req.user);
       }
@@ -762,11 +838,12 @@ export function registerAmazonRoutes(app) {
           .where('orderId', '==', cur.orderId)
           .where('title', '==', '↩️ Return Follow Up')
           .get();
+        const doneAt = new Date().toISOString();
         await commitUpdatesChunked(
           tSnap.docs.map((d) => ({
             type: 'update',
             ref: d.ref,
-            data: { status: 'Done', note: '✅ تم استلام المرتجع وتأكيده' },
+            data: { status: 'Done', note: '✅ تم استلام المرتجع وتأكيده', updatedAt: doneAt },
           }))
         );
       }
@@ -778,6 +855,7 @@ export function registerAmazonRoutes(app) {
       );
       res.json({ success: true });
     } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
       return sendServerError(res, 'amazon_mgmt_patch', err);
     }
   });

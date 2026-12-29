@@ -200,6 +200,7 @@
         "itemCost": { "type": "number" },
         "sellingPrice": { "type": "number" },
         "ordersScanned": { "type": "array" },
+        "returnsCount": { "type": "number" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["tab", "status"]
@@ -501,6 +502,40 @@
         "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["ownerUid", "division", "requiredPerm", "mimeType", "dataUrl"]
+    },
+    "IntegrationSetting": {
+      "title": "Integration Setting",
+      "description": "Server-only non-secret configuration and sync state for Gmail, Telegram, and legacy data migration",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "targetEmail": { "type": "string", "maxLength": 160 },
+        "defaultAssignee": { "type": "string", "maxLength": 100 },
+        "adminChatId": { "type": "string", "maxLength": 220 },
+        "opsChatId": { "type": "string", "maxLength": 220 },
+        "runnerChatId": { "type": "string", "maxLength": 220 },
+        "allowedGroupId": { "type": "string", "maxLength": 40 },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "lastRunAt": { "type": "string", "maxLength": 40 },
+        "lastStatus": { "type": "string", "maxLength": 40 },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "totalImported": { "type": "number" },
+        "counts": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      }
+    },
+    "IntegrationEvent": {
+      "title": "Integration Deduplication Event",
+      "description": "Server-only idempotency ledger preventing duplicate Gmail messages or Telegram updates",
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "maxLength": 30 },
+        "type": { "type": "string", "maxLength": 40 },
+        "orderId": { "type": "string", "maxLength": 40 },
+        "updateId": { "type": "string", "maxLength": 40 },
+        "processedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["source", "processedAt"]
     }
   },
   "firestore": {
@@ -528,6 +563,8 @@
     "/lodge_units/{unitCode}": { "schema": "LodgeUnit", "description": "Isolated Totos Lodge hospitality units and readiness" },
     "/lodge_bookings/{bookingId}": { "schema": "LodgeBooking", "description": "Isolated Totos Lodge guest bookings" },
     "/lodge_expenses/{expenseId}": { "schema": "LodgeExpense", "description": "Isolated Totos Lodge operating expenses" },
-    "/private_files/{fileId}": { "schema": "PrivateFile", "description": "Server-only private receipts, licenses, contracts, and documents" }
+    "/private_files/{fileId}": { "schema": "PrivateFile", "description": "Server-only private receipts, licenses, contracts, and documents" },
+    "/integration_settings/{docId}": { "schema": "IntegrationSetting", "description": "Server-only Gmail, Telegram, and migration configuration and state" },
+    "/integration_events/{eventId}": { "schema": "IntegrationEvent", "description": "Server-only deduplication events for Gmail and Telegram" }
   }
 }

@@ -240,16 +240,24 @@ export async function renderHr(root) {
     };
     body.querySelectorAll('[data-lv-ok]').forEach((b) => {
       b.onclick = async () => {
-        await api(`/api/hr/leaves/${encodeURIComponent(b.dataset.lvOk)}`, { method: 'PATCH', body: { status: 'مقبولة' } });
-        toast('تم قبول الإجازة ✅');
-        renderHr(root);
+        try {
+          await api(`/api/hr/leaves/${encodeURIComponent(b.dataset.lvOk)}`, { method: 'PATCH', body: { status: 'مقبولة' } });
+          toast('تم قبول الإجازة ✅');
+          renderHr(root);
+        } catch (err) {
+          toast(err.message, true);
+        }
       };
     });
     body.querySelectorAll('[data-lv-no]').forEach((b) => {
       b.onclick = async () => {
-        await api(`/api/hr/leaves/${encodeURIComponent(b.dataset.lvNo)}`, { method: 'PATCH', body: { status: 'مرفوضة' } });
-        toast('تم رفض الإجازة');
-        renderHr(root);
+        try {
+          await api(`/api/hr/leaves/${encodeURIComponent(b.dataset.lvNo)}`, { method: 'PATCH', body: { status: 'مرفوضة' } });
+          toast('تم رفض الإجازة');
+          renderHr(root);
+        } catch (err) {
+          toast(err.message, true);
+        }
       };
     });
   } else if (STATE.hrTab === 'payroll') {
@@ -299,10 +307,14 @@ export async function renderHr(root) {
         `);
         document.getElementById('pay-form').onsubmit = async (ev) => {
           ev.preventDefault();
-          await api('/api/hr/payroll', { method: 'POST', body: Object.fromEntries(new FormData(ev.target).entries()) });
-          closeModal();
-          toast('تم حفظ قيد الراتب ✅');
-          renderHr(root);
+          try {
+            await api('/api/hr/payroll', { method: 'POST', body: Object.fromEntries(new FormData(ev.target).entries()) });
+            closeModal();
+            toast('تم حفظ قيد الراتب ✅');
+            renderHr(root);
+          } catch (err) {
+            toast(err.message, true);
+          }
         };
       };
     }
@@ -342,10 +354,14 @@ export async function renderHr(root) {
         `);
         document.getElementById('asset-form').onsubmit = async (ev) => {
           ev.preventDefault();
-          await api('/api/hr/assets', { method: 'POST', body: Object.fromEntries(new FormData(ev.target).entries()) });
-          closeModal();
-          toast('تم تسجيل العهدة العينية ✅');
-          renderHr(root);
+          try {
+            await api('/api/hr/assets', { method: 'POST', body: Object.fromEntries(new FormData(ev.target).entries()) });
+            closeModal();
+            toast('تم تسجيل العهدة العينية ✅');
+            renderHr(root);
+          } catch (err) {
+            toast(err.message, true);
+          }
         };
       };
     }
@@ -354,9 +370,14 @@ export async function renderHr(root) {
 
 export async function renderAdmin(root) {
   const divQuery = STATE.auditDivision ? `?division=${encodeURIComponent(STATE.auditDivision)}` : '';
-  const [usersRes, auditRes] = await Promise.all([
+  let integLoadError = '';
+  const [usersRes, auditRes, integRes] = await Promise.all([
     api('/api/admin/users'),
     api(`/api/admin/audit${divQuery}`),
+    api('/api/integrations/status').catch((err) => {
+      integLoadError = err?.message || 'تعذر تحميل إعدادات التكامل الحالية.';
+      return null;
+    }),
   ]);
   const divLabels = [
     ['', 'كل القطاعات'],
@@ -366,8 +387,63 @@ export async function renderAdmin(root) {
     ['totos_property', 'العقارات'],
     ['totos_lodge', 'اللودج'],
   ];
+  const g = integRes?.gmail || {};
+  const t = integRes?.telegram || {};
+  const m = integRes?.migration || {};
+
+  const integCardHtml = integLoadError
+    ? `<div class="card">
+        <div class="card-head">
+          <h3 class="card-title">التكاملات والمزامنة (Gmail وTelegram ونقل البيانات)</h3>
+          <button type="button" class="btn btn-sm" id="btn-integ-retry">↻ إعادة المحاولة</button>
+        </div>
+        <div role="alert" style="padding:12px;border-radius:8px;background:rgba(239,68,68,.1);color:var(--danger);">
+          ⚠️ ${esc(integLoadError)} — تم تعطيل نموذج الحفظ لمنع مسح الإعدادات الحالية.
+        </div>
+      </div>`
+    : `<div class="card">
+      <div class="card-head">
+        <h3 class="card-title">التكاملات والمزامنة (Gmail وTelegram ونقل البيانات)</h3>
+        <div class="actions-row">
+          <button type="button" class="btn btn-sm" id="btn-gmail-sync">↻ مزامنة Gmail الآن</button>
+          <button type="button" class="btn btn-sm" id="btn-gmail-sample">✉️ استيراد / اختبار إيميل أمازون</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-tg-test">🔔 اختبار إشعار تليجرام</button>
+        </div>
+      </div>
+      <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="kpi">
+          <div class="kpi-label">حالة مزامنة Gmail</div>
+          <div class="kpi-val" style="font-size:16px;">${g.mode === 'active' ? 'نشط' : 'وضع التوازي الآمن'}</div>
+          <div style="font-size:11px;color:var(--muted);">${esc(g.lastMessage || '—')}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">حالة بوت تليجرام</div>
+          <div class="kpi-val" style="font-size:16px;">${t.mode === 'active' ? 'نشط' : 'وضع التوازي الآمن'}</div>
+          <div style="font-size:11px;color:var(--muted);">${t.webhookSecretConfigured ? 'التحقق الأمني مفعّل' : 'بانتظار الضبط'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">السجلات المنقولة</div>
+          <div class="kpi-val en">${esc(m.totalImported || 0)}</div>
+          <div style="font-size:11px;color:var(--muted);">${esc(m.lastRunAt ? m.lastRunAt.slice(0, 16).replace('T', ' ') : 'لم يتم بعد')}</div>
+        </div>
+      </div>
+      <form id="integ-config-form" class="grid-2">
+        <div class="field"><label>بريد المزامنة المستهدف</label><input name="targetEmail" class="en" value="${esc(g.targetEmail || 'totos.group.server@gmail.com')}" required /></div>
+        <div class="field"><label>المسئول الافتراضي لمهام Safe-T</label><input name="defaultAssignee" value="${esc(g.defaultAssignee || 'Mohamed')}" /></div>
+        <div class="field"><label>معرّفات مستخدمي الإدارة (User IDs من /myid)</label><input name="adminChatId" class="en" value="${esc(t.adminChatId || '')}" placeholder="مثال: 123456789" /></div>
+        <div class="field"><label>معرّفات مستخدمي التشغيل (مفصولة بفاصلة)</label><input name="opsChatId" class="en" value="${esc(t.opsChatId || '')}" placeholder="مثال: 111222333,444555666" /></div>
+        <div class="field"><label>معرّفات فريق المشتريات (مفصولة بفاصلة)</label><input name="runnerChatId" class="en" value="${esc(t.runnerChatId || '')}" placeholder="مثال: 987654321" /></div>
+        <div class="field"><label>معرّف المجموعة المسموح بها (اختياري)</label><input name="allowedGroupId" class="en" value="${esc(t.allowedGroupId || '')}" placeholder="مثال: -1001234567890" /></div>
+        <div class="field" style="grid-column:1/-1;display:flex;flex-direction:row;align-items:center;gap:16px;">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;"><input type="checkbox" name="gmailEnabled" ${g.enabled !== false ? 'checked' : ''} /> تفعيل Gmail</label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;"><input type="checkbox" name="tgEnabled" ${t.enabled !== false ? 'checked' : ''} /> تفعيل تليجرام</label>
+        </div>
+        <button class="btn btn-primary" style="grid-column:1/-1;justify-content:center;" type="submit">حفظ إعدادات التكامل</button>
+      </form>
+    </div>`;
 
   root.innerHTML = `
+    ${integCardHtml}
     <div class="card">
       <div class="card-head"><h3 class="card-title">إدارة المستخدمين والصلاحيات (RBAC)</h3></div>
       <div class="table-wrap">
@@ -381,7 +457,7 @@ export async function renderAdmin(root) {
                   <td>
                     <select data-u-team="${esc(u.uid)}" style="min-width:130px;">
                       ${Object.keys(usersRes.teamDefaults)
-                        .map((t) => `<option value="${esc(t)}" ${u.team === t ? 'selected' : ''}>${esc(t)}</option>`)
+                        .map((teamKey) => `<option value="${esc(teamKey)}" ${u.team === teamKey ? 'selected' : ''}>${esc(teamKey)}</option>`)
                         .join('')}
                     </select>
                   </td>
@@ -431,6 +507,100 @@ export async function renderAdmin(root) {
       </div>
     </div>
   `;
+
+  const retryBtn = root.querySelector('#btn-integ-retry');
+  if (retryBtn) retryBtn.onclick = () => renderAdmin(root);
+
+  const integForm = root.querySelector('#integ-config-form');
+  if (integForm) {
+    integForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      try {
+        await api('/api/integrations/config', {
+          method: 'PATCH',
+          body: {
+            gmail: {
+              enabled: fd.get('gmailEnabled') === 'on',
+              targetEmail: fd.get('targetEmail'),
+              defaultAssignee: fd.get('defaultAssignee'),
+            },
+            telegram: {
+              enabled: fd.get('tgEnabled') === 'on',
+              adminChatId: fd.get('adminChatId'),
+              opsChatId: fd.get('opsChatId'),
+              runnerChatId: fd.get('runnerChatId'),
+              allowedGroupId: fd.get('allowedGroupId'),
+            },
+          },
+        });
+        toast('تم حفظ إعدادات التكامل ✅');
+        renderAdmin(root);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  const syncBtn = root.querySelector('#btn-gmail-sync');
+  if (syncBtn) {
+    syncBtn.onclick = async () => {
+      try {
+        const r = await api('/api/integrations/gmail/sync', { method: 'POST', body: { job: 'all' } });
+        toast(r.message || `تم فحص ${r.stats?.scanned || 0} واستيراد ${r.stats?.imported || 0} ✅`);
+        renderAdmin(root);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  const tgTestBtn = root.querySelector('#btn-tg-test');
+  if (tgTestBtn) {
+    tgTestBtn.onclick = async () => {
+      try {
+        const r = await api('/api/integrations/telegram/test', { method: 'POST', body: {} });
+        toast(r.message || (r.success ? 'تم إرسال رسالة الاختبار ✅' : 'تعذر الإرسال'));
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  const sampleBtn = root.querySelector('#btn-gmail-sample');
+  if (sampleBtn) {
+    sampleBtn.onclick = () => {
+      openModal(`
+        <div class="card-head"><h3 class="card-title">استيراد / اختبار إيميل أمازون</h3><button type="button" class="btn btn-sm" data-close-modal="1">إغلاق</button></div>
+        <form id="sample-email-form" class="grid-2">
+          <div class="field" style="grid-column:1/-1;"><label>عنوان الرسالة (Subject)</label><input name="subject" required placeholder="Sold, ship now: ..." /></div>
+          <div class="field"><label>التاريخ (YYYY-MM-DD)</label><input name="dateIso" value="${esc((STATE.bootstrap?.today || '').slice(0, 10))}" /></div>
+          <div class="field" style="display:flex;align-items:center;padding-top:20px;"><label style="display:flex;align-items:center;gap:6px;margin:0;"><input type="checkbox" name="dryRun" checked /> وضع الفحص فقط (Dry Run)</label></div>
+          <div class="field" style="grid-column:1/-1;"><label>نص الرسالة (Body)</label><textarea name="body" rows="5" required placeholder="Order ID: 402-1234567-1234567&#10;ASIN: B09S18TSF2&#10;Qty: 1"></textarea></div>
+          <button class="btn btn-primary" style="grid-column:1/-1;justify-content:center;" type="submit">تحليل الرسالة</button>
+        </form>
+        <pre id="sample-email-out" class="en" style="margin-top:12px;font-size:11px;white-space:pre-wrap;color:var(--muted);"></pre>
+      `);
+      document.getElementById('sample-email-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          const res = await api('/api/integrations/gmail/sync', {
+            method: 'POST',
+            body: {
+              dryRun: fd.get('dryRun') === 'on',
+              sampleEmail: {
+                subject: fd.get('subject'),
+                dateIso: fd.get('dateIso'),
+                body: fd.get('body'),
+              },
+            },
+          });
+          document.getElementById('sample-email-out').textContent = JSON.stringify(res, null, 2);
+          toast(res.status === 'dry_run' ? 'تم التحليل بنجاح (فحص فقط) ✅' : `الحالة: ${res.status}`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
+    };
+  }
   root.querySelector('#audit-div-filter').onchange = (ev) => {
     STATE.auditDivision = ev.target.value;
     renderAdmin(root);
@@ -438,8 +608,9 @@ export async function renderAdmin(root) {
   root.querySelectorAll('[data-u-save]').forEach((btn) => {
     btn.onclick = async () => {
       const uid = btn.dataset.uSave;
-      const team = root.querySelector(`[data-u-team="${uid}"]`).value;
-      const status = root.querySelector(`[data-u-status="${uid}"]`).value;
+      const safeUid = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(uid) : uid.replace(/"/g, '\\"');
+      const team = root.querySelector(`[data-u-team="${safeUid}"]`).value;
+      const status = root.querySelector(`[data-u-status="${safeUid}"]`).value;
       try {
         await api(`/api/admin/users/${encodeURIComponent(uid)}`, { method: 'PATCH', body: { team, status } });
         toast('تم تحديث صلاحيات المستخدم ✅');

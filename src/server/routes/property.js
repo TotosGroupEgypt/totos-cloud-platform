@@ -273,7 +273,8 @@ export function registerPropertyRoutes(app) {
       );
       res.json({ success: true, contract: created });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'property_create_contract', err);
     }
   });
 
@@ -362,7 +363,8 @@ export function registerPropertyRoutes(app) {
       );
       res.json({ success: true });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'property_update_contract', err);
     }
   });
 

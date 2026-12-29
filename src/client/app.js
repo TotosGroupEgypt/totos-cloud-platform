@@ -125,15 +125,21 @@ async function init() {
     localStorage.setItem('tg_lang', STATE.lang);
     applyThemeAndLang();
     renderNav();
+    const activeItem = (NAV_ITEMS[STATE.division] || []).find((i) => i.id === STATE.page);
+    if (activeItem) {
+      document.getElementById('page-title').textContent =
+        STATE.lang === 'en' ? activeItem.labelEn : activeItem.labelAr;
+    }
     const auth = getAuthInstance();
-    if (auth?.currentUser) {
-      const activeItem = (NAV_ITEMS[STATE.division] || []).find((i) => i.id === STATE.page);
-      if (activeItem) {
-        document.getElementById('page-title').textContent =
-          STATE.lang === 'en' ? activeItem.labelEn : activeItem.labelAr;
-      }
-      const authBtn = document.getElementById('btn-auth-action');
-      if (authBtn) authBtn.textContent = STATE.lang === 'en' ? 'Sign Out' : 'تسجيل الخروج';
+    const authBtn = document.getElementById('btn-auth-action');
+    if (authBtn) {
+      authBtn.textContent = auth?.currentUser
+        ? STATE.lang === 'en'
+          ? 'Sign Out'
+          : 'تسجيل الخروج'
+        : STATE.lang === 'en'
+          ? 'Sign in with Google'
+          : 'تسجيل الدخول بحساب Google';
     }
   };
   document.getElementById('btn-theme').onclick = () => {
@@ -145,7 +151,21 @@ async function init() {
   document.getElementById('modal-backdrop').onclick = (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.getElementById('sidebar')?.classList.remove('open');
+      closeModal();
+    }
+  });
   document.addEventListener('click', (e) => {
+    const sidebar = document.getElementById('sidebar');
+    if (
+      sidebar?.classList.contains('open') &&
+      !e.target.closest?.('#sidebar') &&
+      !e.target.closest?.('#btn-menu')
+    ) {
+      sidebar.classList.remove('open');
+    }
     if (e.target.closest?.('[data-close-modal]')) {
       closeModal();
       return;

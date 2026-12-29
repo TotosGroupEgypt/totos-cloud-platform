@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TotosGroup" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/totos_orange</item>
+        <item name="colorPrimaryDark">@color/totos_orange_dark</item>
+        <item name="colorAccent">@color/totos_orange</item>
+        <item name="android:statusBarColor">@color/totos_orange_dark</item>
+    </style>
+</resources>

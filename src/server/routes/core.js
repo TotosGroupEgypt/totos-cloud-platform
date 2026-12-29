@@ -1,3 +1,4 @@
+import express from 'express';
 import {
   ALLOWED_FILE_MIMES,
   ALL_PERMS,
@@ -87,7 +88,7 @@ export function registerCoreRoutes(app) {
           ? db.collection('amazon_mgmt2027').limit(300).get()
           : Promise.resolve({ docs: [] }),
         hasPerm(req.user, 'procurement', 'admin')
-          ? db.collection('amazon_custody').limit(50).get()
+          ? db.collection('amazon_custody').where('status', '==', 'مفتوحة / جارية').limit(1).get()
           : Promise.resolve({ docs: [] }),
         hasPerm(req.user, 'admin')
           ? db.collection('audit_logs').orderBy('createdAt', 'desc').limit(12).get()
@@ -185,7 +186,7 @@ export function registerCoreRoutes(app) {
   });
 
   // ======================== PRIVATE FILES (STRICTLY AUTHORIZED) ========================
-  app.post('/api/files', requireAuth, fileUploadLimiter, async (req, res) => {
+  app.post('/api/files', requireAuth, fileUploadLimiter, express.json({ limit: '1.5mb' }), async (req, res) => {
     try {
       const { fileName, mimeType, dataUrl, division, requiredPerm } = req.body || {};
       const perm = cleanStr(requiredPerm, 40);
@@ -311,6 +312,7 @@ export function registerCoreRoutes(app) {
         team === 'ADMIN' &&
         permissions &&
         typeof permissions === 'object' &&
+        !Array.isArray(permissions) &&
         permissions.admin === false
       ) {
         return res.status(400).json({
@@ -321,9 +323,9 @@ export function registerCoreRoutes(app) {
 
       const targetEmail = await db.runTransaction(async (tx) => {
         const ref = db.collection('users').doc(req.params.uid);
-        const [snap, activeSnap] = await Promise.all([
+        const [snap, adminSnap] = await Promise.all([
           tx.get(ref),
-          tx.get(db.collection('users').where('status', '==', 'active').limit(200)),
+          tx.get(db.collection('users').where('permissions.admin', '==', true).limit(50)),
         ]);
         if (!snap.exists) {
           const e = new Error('المستخدم غير موجود.');
@@ -332,7 +334,7 @@ export function registerCoreRoutes(app) {
         }
         const cur = snap.data() || {};
         let nextPermissions = null;
-        if (permissions && typeof permissions === 'object') {
+        if (permissions && typeof permissions === 'object' && !Array.isArray(permissions)) {
           nextPermissions = {};
           ALL_PERMS.forEach((k) => {
             if (typeof permissions[k] === 'boolean') nextPermissions[k] = permissions[k];
@@ -357,8 +359,8 @@ export function registerCoreRoutes(app) {
         const wasActiveAdmin = cur.status === 'active' && cur.permissions?.admin === true;
         const willBeActiveAdmin = nextStatus === 'active' && effectiveAdmin;
         if (wasActiveAdmin && !willBeActiveAdmin) {
-          const otherActiveAdmins = activeSnap.docs.filter(
-            (d) => d.id !== req.params.uid && d.data()?.permissions?.admin === true
+          const otherActiveAdmins = adminSnap.docs.filter(
+            (d) => d.id !== req.params.uid && d.data()?.status === 'active'
           );
           if (otherActiveAdmins.length === 0) {
             const e = new Error('لا يمكن تعطيل أو سحب صلاحية آخر مدير نظام نشط.');
@@ -454,12 +456,12 @@ export function registerCoreRoutes(app) {
       if (b.id !== undefined && b.id !== '' && !isValidDocId(String(b.id))) {
         return res.status(400).json({ success: false, error: 'معرّف الموظف غير صالح.' });
       }
-      const hireDate = cleanStr(b.hireDate, 20) || cairoTodayIso();
-      if (!isValidIsoDate(hireDate)) {
+      const rawHireDate = b.hireDate !== undefined && String(b.hireDate).trim() !== '' ? cleanStr(b.hireDate, 20) : '';
+      if (rawHireDate && !isValidIsoDate(rawHireDate)) {
         return res.status(400).json({ success: false, error: 'تاريخ التعيين غير صالح (YYYY-MM-DD).' });
       }
-      const status = cleanStr(b.status || 'نشط', 30);
-      if (!VALID_EMP_STATUSES.includes(status)) {
+      const rawStatus = b.status !== undefined && String(b.status).trim() !== '' ? cleanStr(b.status, 30) : '';
+      if (rawStatus && !VALID_EMP_STATUSES.includes(rawStatus)) {
         return res.status(400).json({ success: false, error: 'حالة الموظف غير صالحة.' });
       }
 
@@ -478,6 +480,8 @@ export function registerCoreRoutes(app) {
             : Promise.resolve(undefined),
         ]);
         const prev = prevSnap.exists ? prevSnap.data() || {} : {};
+        const hireDate = rawHireDate || prev.hireDate || cairoTodayIso();
+        const status = rawStatus || prev.status || 'نشط';
         const empCode = cleanStr(b.empCode, 30) || prev.empCode || autoEmpCode;
         const division = VALID_DIVISIONS.has(String(b.division))
           ? String(b.division)
@@ -562,22 +566,28 @@ export function registerCoreRoutes(app) {
         return res.status(400).json({ success: false, error: 'حالة غير صالحة.' });
       }
       const ref = db.collection('hr_leaves').doc(req.params.id);
-      const snap = await ref.get();
-      if (!snap.exists) return res.status(404).json({ success: false, error: 'طلب الإجازة غير موجود.' });
-      if (snap.data()?.ownerUid === req.user.uid && !hasPerm(req.user, 'admin')) {
-        return res.status(403).json({
-          success: false,
-          error: 'لا يمكنك اعتماد أو رفض طلب الإجازة الخاص بك.',
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) {
+          const e = new Error('طلب الإجازة غير موجود.');
+          e.statusCode = 404;
+          throw e;
+        }
+        if (snap.data()?.ownerUid === req.user.uid && !hasPerm(req.user, 'admin')) {
+          const e = new Error('لا يمكنك اعتماد أو رفض طلب الإجازة الخاص بك.');
+          e.statusCode = 403;
+          throw e;
+        }
+        tx.update(ref, {
+          status,
+          reviewedBy: req.user.name,
+          updatedAt: new Date().toISOString(),
         });
-      }
-      await ref.update({
-        status,
-        reviewedBy: req.user.name,
-        updatedAt: new Date().toISOString(),
       });
       await recordAudit(req.user, 'totos_corporate', 'hr_decide_leave', `تحديث حالة الإجازة إلى ${status}`);
       res.json({ success: true });
     } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
       return sendServerError(res, 'hr_leaves_patch', err);
     }
   });

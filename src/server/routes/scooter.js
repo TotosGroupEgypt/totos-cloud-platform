@@ -19,8 +19,8 @@ import {
   verifyPrivateFileLink,
 } from '../context.js';
 
-const ALLOWED_FUEL_KEYS = ['بنزين 80', 'بنزين 92', 'بنزين 95'];
-const VALID_SCOOTER_STATUSES = ['نشط', 'في الصيانة', 'متوقف'];
+export const ALLOWED_FUEL_KEYS = ['بنزين 80', 'بنزين 92', 'بنزين 95'];
+export const VALID_SCOOTER_STATUSES = ['نشط', 'في الصيانة', 'متوقف'];
 const LICENSE_FIELD_KEYS = [
   'licenseNumber',
   'licenseExpiry',
@@ -626,7 +626,8 @@ export function registerScooterRoutes(app) {
       );
       res.json({ success: true, record: fuelRec });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'scooter_add_fuel', err);
     }
   });
 
@@ -689,8 +690,12 @@ export function registerScooterRoutes(app) {
           scooterPatch.currentOdometer = odometer;
         }
         if (isOilChange) {
-          scooterPatch.lastOilOdometer = odometer || toNum(scooter.currentOdometer, 0);
-          scooterPatch.lastOilDate = date;
+          const prevOilOdo = toNum(scooter.lastOilOdometer, 0);
+          const candidateOilOdo = odometer || toNum(scooter.currentOdometer, 0);
+          if (candidateOilOdo >= prevOilOdo) {
+            scooterPatch.lastOilOdometer = candidateOilOdo;
+            scooterPatch.lastOilDate = date;
+          }
           if (toNum(b.oilIntervalKm, 0) >= 100) {
             scooterPatch.oilIntervalKm = clampInt(b.oilIntervalKm, 100, 50000, 1000);
           }
@@ -707,7 +712,8 @@ export function registerScooterRoutes(app) {
       );
       res.json({ success: true, record: maintRec });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'scooter_add_maintenance', err);
     }
   });
 
@@ -884,7 +890,8 @@ export function registerScooterRoutes(app) {
         );
         res.json({ success: true, part: updated });
       } catch (err) {
-        res.status(err.statusCode || 400).json({ success: false, error: err.message });
+        if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+        return sendServerError(res, 'scooter_update_part', err);
       }
     }
   );

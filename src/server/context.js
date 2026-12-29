@@ -276,6 +276,10 @@ export function createRateLimiter({ windowMs, max }) {
     }
     const cur = hits.get(key);
     if (!cur || now > cur.resetAt) {
+      if (!cur && hits.size >= 2000) {
+        const oldestKey = hits.keys().next().value;
+        if (oldestKey !== undefined) hits.delete(oldestKey);
+      }
       hits.set(key, { count: 1, resetAt: now + windowMs });
       return next();
     }

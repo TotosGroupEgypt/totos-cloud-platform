@@ -298,7 +298,8 @@ export function registerLodgeRoutes(app) {
       );
       res.json({ success: true, booking: created });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'lodge_create_booking', err);
     }
   });
 
@@ -389,7 +390,8 @@ export function registerLodgeRoutes(app) {
       );
       res.json({ success: true, ...updated });
     } catch (err) {
-      res.status(err.statusCode || 400).json({ success: false, error: err.message });
+      if (err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message });
+      return sendServerError(res, 'lodge_update_booking', err);
     }
   });
 
@@ -411,23 +413,40 @@ export function registerLodgeRoutes(app) {
             throw e;
           }
           const cur = snap.data() || {};
-          const unitRef = db.collection('lodge_units').doc(cur.unitCode);
+          const unitRef =
+            cur.unitCode && isValidDocId(cur.unitCode) ? db.collection('lodge_units').doc(cur.unitCode) : null;
           const fileIds = [cur.guestIdFileId, cur.receiptFileId]
             .map((id) => cleanStr(id, 140))
             .filter((id) => id && isValidDocId(id));
           const uniqueFileIds = Array.from(new Set(fileIds));
 
           const [unitSnap, ...fileSnaps] = await Promise.all([
-            tx.get(unitRef),
+            unitRef ? tx.get(unitRef) : Promise.resolve(null),
             ...uniqueFileIds.map((id) => tx.get(db.collection('private_files').doc(id))),
           ]);
 
+          const refChecks = await Promise.all(
+            uniqueFileIds.map(async (id) => {
+              const [gSnap, rSnap, eSnap] = await Promise.all([
+                tx.get(db.collection('lodge_bookings').where('guestIdFileId', '==', id).limit(2)),
+                tx.get(db.collection('lodge_bookings').where('receiptFileId', '==', id).limit(2)),
+                tx.get(db.collection('lodge_expenses').where('receiptFileId', '==', id).limit(2)),
+              ]);
+              const otherRefs =
+                gSnap.docs.filter((d) => d.id !== req.params.id).length +
+                rSnap.docs.filter((d) => d.id !== req.params.id).length +
+                eSnap.docs.length;
+              return { id, otherRefs };
+            })
+          );
+          const unreferenced = new Set(refChecks.filter((x) => x.otherRefs === 0).map((x) => x.id));
+
           tx.delete(bookingRef);
-          if (cur.status === 'قيد الإقامة' && unitSnap.exists) {
+          if (cur.status === 'قيد الإقامة' && unitRef && unitSnap?.exists) {
             tx.update(unitRef, { readinessStatus: 'جاهزة', updatedAt: new Date().toISOString() });
           }
           fileSnaps.forEach((fs) => {
-            if (!fs.exists) return;
+            if (!fs.exists || !unreferenced.has(fs.id)) return;
             const fd = fs.data() || {};
             if (fd.division === 'totos_lodge' && fd.requiredPerm === 'lodge_bookings') {
               tx.delete(fs.ref);
@@ -516,8 +535,20 @@ export function registerLodgeRoutes(app) {
           if (fileId && isValidDocId(fileId)) {
             fileSnap = await tx.get(db.collection('private_files').doc(fileId));
           }
+          let otherRefs = 0;
+          if (fileId && isValidDocId(fileId)) {
+            const [gSnap, rSnap, eSnap] = await Promise.all([
+              tx.get(db.collection('lodge_bookings').where('guestIdFileId', '==', fileId).limit(2)),
+              tx.get(db.collection('lodge_bookings').where('receiptFileId', '==', fileId).limit(2)),
+              tx.get(db.collection('lodge_expenses').where('receiptFileId', '==', fileId).limit(2)),
+            ]);
+            otherRefs =
+              gSnap.docs.length +
+              rSnap.docs.length +
+              eSnap.docs.filter((d) => d.id !== req.params.id).length;
+          }
           tx.delete(expRef);
-          if (fileSnap && fileSnap.exists) {
+          if (fileSnap && fileSnap.exists && otherRefs === 0) {
             const fd = fileSnap.data() || {};
             if (fd.division === 'totos_lodge' && fd.requiredPerm === 'lodge_expenses') {
               tx.delete(fileSnap.ref);

@@ -95,7 +95,8 @@ rules_version = '2';
 //         note: string (opt, <=500), refundReason: string (opt, <=120),
 //         otp: string (opt, <=20), confirmed: boolean (opt),
 //         itemCost: number (opt), sellingPrice: number (opt),
-//         ordersScanned: list (opt), updatedAt: string (opt, <=40) }
+//         returnsCount: number (opt), ordersScanned: list (opt),
+//         updatedAt: string (opt, <=40) }
 //       PickUp, Returns, Safe-T, Deduction, Task Calendar, Products (server-only).
 //   - Collection private_files/{fileId}:
 //       { ownerUid: string (req, <=128), division: string (req, <=60),
@@ -223,8 +224,27 @@ rules_version = '2';
 //         createdAt: string (opt, <=40) }
 //       Isolated Totos Lodge operating expenses (server-only).
 //
+// Phase 3 Collections (2):
+//   - Collection integration_settings/{docId}:
+//       { enabled: boolean (opt), targetEmail: string (opt, <=160),
+//         defaultAssignee: string (opt, <=100), adminChatId: string (opt, <=220),
+//         opsChatId: string (opt, <=220), runnerChatId: string (opt, <=220),
+//         allowedGroupId: string (opt, <=40), lastSyncAt: string (opt, <=40),
+//         lastRunAt: string (opt, <=40), lastStatus: string (opt, <=40),
+//         lastMessage: string (opt, <=300), totalImported: number (opt),
+//         counts: map (opt), updatedAt: string (opt, <=40) }
+//       Server-only Gmail, Telegram, and migration config/state written
+//       exclusively by firebase-admin in src/server/routes/integrations.js,
+//       src/server/services/gmailParser.js, and src/server/services/telegramBot.js.
+//   - Collection integration_events/{eventId}:
+//       { source: string (req, <=30), type: string (opt, <=40),
+//         orderId: string (opt, <=40), updateId: string (opt, <=40),
+//         processedAt: string (req, <=40) }
+//       Server-only idempotency ledger preventing duplicate Gmail messages
+//       and Telegram updates.
+//
 // ===============================================================
-// Access Matrix (All 25 Collections)
+// Access Matrix (All 27 Collections)
 // ===============================================================
 //   - /_system/{docId}: read/write = server-only (false)
 //   - /users/{uid}: get = verified non-anonymous owner only (isOwner(uid)); list/create/update/delete = server-only (false)
@@ -251,6 +271,8 @@ rules_version = '2';
 //   - /lodge_bookings/{bookingId}: read/write = server-only (false)
 //   - /lodge_expenses/{expenseId}: read/write = server-only (false)
 //   - /private_files/{fileId}: read/write = server-only (false)
+//   - /integration_settings/{docId}: read/write = server-only (false)
+//   - /integration_events/{eventId}: read/write = server-only (false)
 //   - /{document=**}: read/write = default deny (false)
 // ===============================================================
 
@@ -380,6 +402,15 @@ service cloud.firestore {
 
     // Strictly private files served exclusively via authorized /api/files/:id route
     match /private_files/{fileId} {
+      allow read, write: if false;
+    }
+
+    // Phase 3 — Server-only integrations & idempotency collections (via firebase-admin)
+    match /integration_settings/{docId} {
+      allow read, write: if false;
+    }
+
+    match /integration_events/{eventId} {
       allow read, write: if false;
     }
 

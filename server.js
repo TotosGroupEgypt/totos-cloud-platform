@@ -6,11 +6,19 @@ import { registerAmazonRoutes } from './src/server/routes/amazon.js';
 import { registerScooterRoutes } from './src/server/routes/scooter.js';
 import { registerPropertyRoutes } from './src/server/routes/property.js';
 import { registerLodgeRoutes } from './src/server/routes/lodge.js';
+import { registerIntegrationRoutes } from './src/server/routes/integrations.js';
 
 const app = express();
+if (process.env.K_SERVICE) {
+  app.set('trust proxy', 1);
+}
+
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (process.env.K_SERVICE) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-src 'self' https://tuned-algebra-n3zd3.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
@@ -18,9 +26,17 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Higher body limit strictly scoped to private file uploads; tighter global cap elsewhere.
-app.use('/api/files', express.json({ limit: '1.5mb' }));
-app.use(express.json({ limit: '256kb' }));
+// Defer elevated body parsing on /api/files and /api/integrations/migrate until after auth middleware.
+const defaultJson = express.json({ limit: '256kb' });
+app.use((req, res, next) => {
+  if (
+    (req.path === '/api/files' && req.method === 'POST') ||
+    (req.path === '/api/integrations/migrate' && req.method === 'POST')
+  ) {
+    return next();
+  }
+  return defaultJson(req, res, next);
+});
 app.use(express.static(path.join(ROOT_DIR, 'public')));
 
 registerCoreRoutes(app);
@@ -28,6 +44,7 @@ registerAmazonRoutes(app);
 registerScooterRoutes(app);
 registerPropertyRoutes(app);
 registerLodgeRoutes(app);
+registerIntegrationRoutes(app);
 
 // SPA fallback
 app.get('*', (_req, res) => {

@@ -191,18 +191,26 @@ export async function uploadPrivateFile(file, division, requiredPerm) {
   return res.fileId;
 }
 
+const SAFE_IMG_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_FILE_DATA_URL_RE = /^data:(?:application\/pdf|image\/(?:jpeg|png|webp));base64,[A-Za-z0-9+/=]+$/i;
+
 export async function viewPrivateFile(fileId) {
   try {
     const res = await api(`/api/files/${encodeURIComponent(fileId)}`);
+    const dataUrl = typeof res.dataUrl === 'string' ? res.dataUrl : '';
+    if (!SAFE_FILE_DATA_URL_RE.test(dataUrl)) {
+      toast('صيغة الملف الخاص غير صالحة أو غير آمنة للعرض.', true);
+      return;
+    }
     openModal(`
       <div class="card-head">
         <h3 class="card-title">🔒 ${esc(res.fileName)}</h3>
         <button type="button" class="btn btn-sm" data-close-modal="1">إغلاق</button>
       </div>
       ${
-        res.mimeType.startsWith('image/')
-          ? `<img src="${esc(res.dataUrl)}" alt="${esc(res.fileName)}" style="width:100%; border-radius:10px; border:1px solid var(--border);" />`
-          : `<a class="btn btn-primary" href="${esc(res.dataUrl)}" download="${esc(res.fileName)}">تحميل الملف الخاص</a>`
+        res.mimeType.startsWith('image/') && SAFE_IMG_DATA_URL_RE.test(dataUrl)
+          ? `<img src="${esc(dataUrl)}" alt="${esc(res.fileName)}" style="width:100%; border-radius:10px; border:1px solid var(--border);" />`
+          : `<a class="btn btn-primary" href="${esc(dataUrl)}" download="${esc(res.fileName)}">تحميل الملف الخاص</a>`
       }
     `);
   } catch (err) {
