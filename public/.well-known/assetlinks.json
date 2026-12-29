@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.totosgroup.app",
+      "sha256_cert_fingerprints": ["3F:4A:F1:88:2E:EF:9A:02:C3:81:C9:04:75:19:CE:43:DB:5C:AE:2A:92:C1:73:8E:3D:44:F3:E3:05:F6:07:E9"]
+    }
+  }
+]
