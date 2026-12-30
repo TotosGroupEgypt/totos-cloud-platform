@@ -29,7 +29,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function tryServeStatic(pathname, res) {
+function tryServeStatic(pathname, res, headOnly = false) {
   if (!fs.existsSync(DIST_DIR)) return false;
   const rel = pathname === '/' ? '/index.html' : pathname;
   const safePath = path.normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
@@ -44,7 +44,11 @@ function tryServeStatic(pathname, res) {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
     'X-Content-Type-Options': 'nosniff',
   });
-  fs.createReadStream(fullPath).pipe(res);
+  if (headOnly) {
+    res.end();
+  } else {
+    fs.createReadStream(fullPath).pipe(res);
+  }
   return true;
 }
 
@@ -239,7 +243,7 @@ export async function createErpServer() {
       }
 
       if (!pathname.startsWith('/api/')) {
-        if (method === 'GET' && tryServeStatic(pathname, res)) return;
+        if ((method === 'GET' || method === 'HEAD') && tryServeStatic(pathname, res, method === 'HEAD')) return;
         return sendJson(req, res, 404, { success: false, message: 'المسار غير موجود' });
       }
 
