@@ -33,7 +33,7 @@ import {
   SyncOutlined,
   TrophyOutlined,
 } from '@ant-design/icons';
-import { AmazonOrder, OrderStatus, UiSimState } from '../types/erp';
+import { AmazonOrder, OrderStatus, ReviewQueueItem, UiSimState } from '../types/erp';
 import { makeProductVisual } from '../data/mockData';
 import { StateGuard } from '../components/StateGuard';
 import { LtrValue } from '../components/LtrValue';
@@ -61,26 +61,42 @@ const STORE_OPTIONS = [
 
 interface AmazonOrdersWebPageProps {
   orders: AmazonOrder[];
+  reviewQueue?: ReviewQueueItem[];
   simState: UiSimState;
   onRetry: () => void;
-  onDecideOrder: (id: string, status: OrderStatus, note?: string, store?: string) => void;
+  onDecideOrder: (
+    id: string,
+    status: OrderStatus,
+    note?: string,
+    store?: string
+  ) => Promise<AmazonOrder | null> | void;
+  onUndoOrder?: (
+    id: string,
+    targetStatus: OrderStatus,
+    expectedVersion: number
+  ) => Promise<AmazonOrder | null>;
   onBulkDecide: (ids: string[], status: OrderStatus) => void;
   onIngestSamples?: () => Promise<void>;
+  onResolveReviewItem?: (id: string) => Promise<void>;
   onRefreshOrders?: () => Promise<void>;
   initialSelectedOrderId?: string;
 }
 
 export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
   orders,
+  reviewQueue = [],
   simState,
   onRetry,
   onDecideOrder,
+  onUndoOrder,
   onBulkDecide,
   onIngestSamples,
+  onResolveReviewItem,
   onRefreshOrders,
   initialSelectedOrderId,
 }) => {
   const [ingesting, setIngesting] = useState(false);
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('قيد المراجعة');
   const [drawerOrderId, setDrawerOrderId] = useState<string | null>(
@@ -134,18 +150,24 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
 
     const willLeaveList = statusFilter !== 'الكل' && nextStatus !== statusFilter;
 
-    const commit = () => {
-      onDecideOrder(order.id, nextStatus, noteToSave, storeToSave);
+    const commit = async () => {
+      const updated = await onDecideOrder(order.id, nextStatus, noteToSave, storeToSave);
       setLeavingIds((prev) => prev.filter((x) => x !== order.id));
       setSelectedRowKeys((prev) => prev.filter((k) => k !== order.id));
       if (willLeaveList && drawerOrderId === order.id) {
         setDrawerOrderId(null);
       }
+      if (updated === null) return;
+      const undoVersion = Number(updated?.version || Number(order.version || 1) + 1);
       notifySuccessWithUndo(
         `تم تحديث الحالة إلى «${nextStatus}»`,
         order.nameAr,
         () => {
-          onDecideOrder(order.id, prevStatus, prevNote, prevStore);
+          if (onUndoOrder) {
+            onUndoOrder(order.id, prevStatus, undoVersion);
+          } else {
+            onDecideOrder(order.id, prevStatus, prevNote, prevStore);
+          }
         }
       );
     };
@@ -367,6 +389,13 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
                     تحديث
                   </Button>
                 )}
+                <Button
+                  danger={reviewQueue.length > 0}
+                  icon={<ExclamationCircleFilled />}
+                  onClick={() => setReviewDrawerOpen(true)}
+                >
+                  يحتاج مراجعة ({reviewQueue.length})
+                </Button>
               </Space>
             </Space>
 
@@ -712,6 +741,54 @@ export const AmazonOrdersWebPage: React.FC<AmazonOrdersWebPageProps> = ({
             : 'هل أنت متأكد من إلغاء هذا الطلب؟ يمكنك التراجع من إشعار النجاح بعد الإلغاء.'}
         </Text>
       </Modal>
+      {/* Needs Review Queue Drawer (No email ever silently ignored) */}
+      <Drawer
+        placement="left"
+        width={460}
+        open={reviewDrawerOpen}
+        onClose={() => setReviewDrawerOpen(false)}
+        title={`إيميلات تحتاج مراجعة (${reviewQueue.length})`}
+      >
+        {reviewQueue.length === 0 ? (
+          <Alert
+            type="success"
+            showIcon
+            message="لا توجد إيميلات معلقة للمراجعة"
+            description="تمت قراءة جميع الإيميلات المستلمة بالكامل دون نقص."
+          />
+        ) : (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            {reviewQueue.map((item) => (
+              <Card key={item.id} size="small" style={{ borderRight: '3px solid #dc2626' }}>
+                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  <Space style={{ justifyContent: 'space-between', width: '100%' }} wrap>
+                    <Text strong>{item.subject}</Text>
+                    <Tag color="red">{item.status}</Tag>
+                  </Space>
+                  <Alert type="warning" showIcon message={item.reasonAr} />
+                  {item.orderId && (
+                    <Text style={{ fontSize: 12 }}>
+                      رقم الطلب: <LtrValue value={item.orderId} mono strong copyable />
+                    </Text>
+                  )}
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    تاريخ الاستلام: <LtrValue value={item.receivedAt} />
+                  </Text>
+                  {onResolveReviewItem && (
+                    <Button
+                      size="small"
+                      type="primary"
+                      onClick={() => onResolveReviewItem(item.id)}
+                    >
+                      تمت المراجعة اليدوية
+                    </Button>
+                  )}
+                </Space>
+              </Card>
+            ))}
+          </Space>
+        )}
+      </Drawer>
     </StateGuard>
   );
 };

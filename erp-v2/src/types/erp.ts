@@ -46,6 +46,22 @@ export interface AmazonOrder {
   decidedAt?: string;
 }
 
+export interface ReviewQueueItem {
+  id: string;
+  messageId: string;
+  subject: string;
+  receivedAt: string;
+  orderId: string;
+  reason: string;
+  reasonAr: string;
+  missingFields: string[];
+  extractedCount: number;
+  status: 'يحتاج مراجعة' | 'تمت المراجعة';
+  createdAt: string;
+  reviewedBy: string;
+  reviewedAt: string;
+}
+
 export interface TaskItem {
   id: string;
   sheetRecordId: string;

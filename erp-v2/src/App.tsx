@@ -55,6 +55,7 @@ import {
   AmazonOrder,
   ErpUser,
   OrderStatus,
+  ReviewQueueItem,
   TaskItem,
   TaskStatus,
   UiSimState,
@@ -149,6 +150,7 @@ export const App: React.FC = () => {
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>(undefined);
 
   const [orders, setOrders] = useState<AmazonOrder[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>(INITIAL_TASKS);
   const [activities, setActivities] = useState<ActivityEvent[]>(INITIAL_ACTIVITIES);
@@ -162,11 +164,15 @@ export const App: React.FC = () => {
   const refreshOrders = async () => {
     setOrdersLoading(true);
     try {
-      const res = await erpApi.listOrders();
-      setOrders(res.orders);
+      const [ordRes, revRes] = await Promise.all([
+        erpApi.listOrders(),
+        erpApi.listReviewQueue().catch(() => ({ items: [], total: 0 })),
+      ]);
+      setOrders(ordRes.orders);
+      setReviewQueue(revRes.items);
     } catch {
-      // Non-amazon users (e.g., HR) simply see empty orders
       setOrders([]);
+      setReviewQueue([]);
     } finally {
       setOrdersLoading(false);
     }
@@ -178,6 +184,7 @@ export const App: React.FC = () => {
       if (!fbUser) {
         setCurrentUser(null);
         setOrders([]);
+        setReviewQueue([]);
         setAuthChecked(true);
         return;
       }
@@ -233,11 +240,22 @@ export const App: React.FC = () => {
     try {
       const res = await erpApi.ingestSampleOrders();
       setOrders(res.orders);
+      setReviewQueue(res.reviewQueue || []);
       message.success(
-        `تم فحص ${res.emailsScanned} إيميلات: إضافة ${res.created} وتجاهل ${res.duplicatesSkipped} مكرر`
+        `تم فحص ${res.emailsScanned} إيميلات: إضافة ${res.created}، مكرر ${res.duplicatesSkipped}، يحتاج مراجعة ${res.needsReviewCount}`
       );
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'تعذّر سحب نماذج الإيميلات');
+    }
+  };
+
+  const handleResolveReviewItem = async (id: string) => {
+    try {
+      await erpApi.resolveReviewQueueItem(id);
+      setReviewQueue((prev) => prev.filter((r) => r.id !== id));
+      message.success('تم تأكيد المراجعة وإغلاق التنبيه');
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'تعذّر إغلاق عنصر المراجعة');
     }
   };
 
@@ -246,9 +264,9 @@ export const App: React.FC = () => {
     status: OrderStatus,
     note?: string,
     store?: string
-  ) => {
+  ): Promise<AmazonOrder | null> => {
     const target = orders.find((o) => o.id === id);
-    if (!target) return;
+    if (!target) return null;
     try {
       const res = await erpApi.decideOrder(id, {
         decision: status,
@@ -275,9 +293,32 @@ export const App: React.FC = () => {
         },
         ...prev.slice(0, 6),
       ]);
+      return res.order;
     } catch (err) {
       message.warning(err instanceof Error ? err.message : 'تعذّر حفظ القرار');
       await refreshOrders();
+      return null;
+    }
+  };
+
+  const handleUndoOrder = async (
+    id: string,
+    targetStatus: OrderStatus,
+    expectedVersion: number
+  ): Promise<AmazonOrder | null> => {
+    try {
+      const res = await erpApi.undoOrderDecision(id, {
+        targetStatus,
+        expectedVersion,
+        opId: `undo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      });
+      setOrders((prev) => prev.map((o) => (o.id === id ? res.order : o)));
+      message.info(`تم التراجع وإرجاع الطلب إلى «${targetStatus}» وتسجيل التراجع في سجل العمليات`);
+      return res.order;
+    } catch (err) {
+      message.warning(err instanceof Error ? err.message : 'تعذّر التراجع عن القرار');
+      await refreshOrders();
+      return null;
     }
   };
 
@@ -1000,14 +1041,17 @@ export const App: React.FC = () => {
             {activeRoute === 'amazon-orders' && (
               <AmazonOrdersWebPage
                 orders={orders}
+                reviewQueue={reviewQueue}
                 simState={ordersLoading ? 'loading' : simState}
                 onRetry={() => {
                   setSimState('ready');
                   refreshOrders();
                 }}
                 onDecideOrder={handleDecideOrder}
+                onUndoOrder={handleUndoOrder}
                 onBulkDecide={handleBulkDecide}
                 onIngestSamples={handleIngestSampleOrders}
+                onResolveReviewItem={handleResolveReviewItem}
                 onRefreshOrders={refreshOrders}
                 initialSelectedOrderId={selectedOrderId}
               />
@@ -1021,6 +1065,7 @@ export const App: React.FC = () => {
                 simState={simState}
                 onRetry={() => setSimState('ready')}
                 onDecideOrder={handleDecideOrder}
+                onUndoOrder={handleUndoOrder}
                 onNavigate={(r) => navigate(r)}
               />
             )}

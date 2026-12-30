@@ -84,6 +84,7 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
   const auditCol = db.collection('audit_logs');
   const ordersCol = db.collection('orders');
   const idempotencyCol = db.collection('idempotency_keys');
+  const reviewQueueCol = db.collection('order_email_review_queue');
 
   async function ensureAuthUser(email, displayName, password) {
     try {
@@ -591,6 +592,154 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
 
         return { ok: true, duplicate: false, order: updated };
       });
+    },
+
+    /**
+     * Transactional Undo of an Ops Decision:
+     * - Verifies expectedVersion so it never overwrites a newer decision by another user.
+     * - Enforces opId idempotency.
+     * - Records an explicit immutable `OPS_DECISION_UNDO` event in `audit_logs`.
+     */
+    async undoOrderDecision({
+      docId,
+      targetStatus,
+      expectedVersion,
+      opId,
+      reason,
+      actor,
+    }) {
+      const orderRef = ordersCol.doc(docId);
+      const idemRef = opId ? idempotencyCol.doc(String(opId).slice(0, 120)) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const latestSnap = await tx.get(orderRef);
+            return {
+              ok: true,
+              duplicate: true,
+              order: latestSnap.exists ? { id: latestSnap.id, ...latestSnap.data() } : null,
+            };
+          }
+        }
+
+        const snap = await tx.get(orderRef);
+        if (!snap.exists) {
+          return { ok: false, statusCode: 404, message: 'الطلب غير موجود' };
+        }
+
+        const current = { id: snap.id, ...snap.data() };
+        const currentVersion = Number(current.version || 1);
+
+        if (Number(expectedVersion) !== currentVersion) {
+          return {
+            ok: false,
+            statusCode: 409,
+            conflict: true,
+            message: `تعذّر التراجع لأن الطلب تم تعديله لاحقاً بواسطة ${current.decidedByName || 'مستخدم آخر'}`,
+            currentOrder: current,
+          };
+        }
+
+        const now = nowIsoShort();
+        const updated = {
+          ...current,
+          status: targetStatus,
+          version: currentVersion + 1,
+          decidedBy: actor.email,
+          decidedByName: actor.name,
+          decidedAt: now,
+          lastUpdated: now,
+        };
+
+        tx.set(orderRef, updated);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            docId,
+            actorEmail: actor.email,
+            action: 'OPS_DECISION_UNDO',
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = `AUD-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .slice(2, 5)
+          .toUpperCase()}`;
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'OPS_DECISION_UNDO',
+          status: 'نجاح',
+          summary: `تراجع عن قرار التشغيل للطلب ${current.orderId} (${current.asin}): من «${current.status}» إلى «${targetStatus}»`,
+          targetId: docId,
+          changes: {
+            before: { status: current.status, version: currentVersion },
+            after: { status: targetStatus, version: updated.version },
+            reason: reason || 'تراجع فوري من المستخدم',
+          },
+        });
+
+        return { ok: true, duplicate: false, order: updated };
+      });
+    },
+
+    // ==================== NEEDS REVIEW QUEUE (NO EMAIL SILENTLY IGNORED) ====================
+
+    async addReviewQueueItem(entry) {
+      const id = `REV-${Date.now().toString(36).toUpperCase()}-${Math.random()
+        .toString(36)
+        .slice(2, 5)
+        .toUpperCase()}`;
+      const record = {
+        id,
+        messageId: String(entry.messageId || ''),
+        subject: String(entry.subject || '(بدون عنوان)'),
+        receivedAt: String(entry.receivedAt || nowIsoShort()),
+        orderId: String(entry.orderId || ''),
+        reason: String(entry.reason || 'incomplete_parse'),
+        reasonAr: String(entry.reasonAr || 'تعذّر قراءة الإيميل بالكامل — يحتاج مراجعة يدوية'),
+        missingFields: Array.isArray(entry.missingFields) ? entry.missingFields : [],
+        extractedCount: Number(entry.extractedCount || 0),
+        status: 'يحتاج مراجعة',
+        createdAt: nowIsoShort(),
+        epochMs: Date.now(),
+        reviewedBy: '',
+        reviewedAt: '',
+      };
+      await reviewQueueCol.doc(id).set(record);
+      return record;
+    },
+
+    async listReviewQueue(statusFilter = 'يحتاج مراجعة') {
+      const snap = await reviewQueueCol.orderBy('epochMs', 'desc').limit(100).get();
+      const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!statusFilter || statusFilter === 'ALL') return all;
+      return all.filter((r) => r.status === statusFilter);
+    },
+
+    async resolveReviewQueueItem(id, actor) {
+      const ref = reviewQueueCol.doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) return null;
+      const updated = {
+        ...snap.data(),
+        id: snap.id,
+        status: 'تمت المراجعة',
+        reviewedBy: actor.name,
+        reviewedAt: nowIsoShort(),
+      };
+      await ref.set(updated);
+      return updated;
     },
   };
 }

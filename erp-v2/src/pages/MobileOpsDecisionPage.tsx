@@ -103,6 +103,7 @@ interface LastDecisionRecord {
   nextStatus: OrderStatus;
   prevNote: string;
   prevStore: string;
+  newVersion: number;
 }
 
 interface MobileOpsDecisionPageProps {
@@ -111,7 +112,17 @@ interface MobileOpsDecisionPageProps {
   onChangeRole: (role: UserRole) => void;
   simState: UiSimState;
   onRetry: () => void;
-  onDecideOrder: (id: string, status: OrderStatus, note?: string, store?: string) => void;
+  onDecideOrder: (
+    id: string,
+    status: OrderStatus,
+    note?: string,
+    store?: string
+  ) => Promise<AmazonOrder | null> | void;
+  onUndoOrder?: (
+    id: string,
+    targetStatus: OrderStatus,
+    expectedVersion: number
+  ) => Promise<AmazonOrder | null>;
   onNavigate: (route: ActiveRoute) => void;
 }
 
@@ -122,6 +133,7 @@ export const MobileOpsDecisionPage: React.FC<MobileOpsDecisionPageProps> = ({
   simState,
   onRetry,
   onDecideOrder,
+  onUndoOrder,
   onNavigate,
 }) => {
   const { token } = theme.useToken();
@@ -165,32 +177,40 @@ export const MobileOpsDecisionPage: React.FC<MobileOpsDecisionPageProps> = ({
     ];
   }, [role]);
 
-  const handleAction = (nextStatus: OrderStatus) => {
+  const handleAction = async (nextStatus: OrderStatus) => {
     if (!current) return;
-    setLastDecision({
-      id: current.id,
-      orderId: current.orderId,
-      nameAr: current.nameAr,
-      prevStatus: current.status,
-      nextStatus,
-      prevNote: current.opsNotes,
-      prevStore: current.suggestedStore,
-    });
-    onDecideOrder(current.id, nextStatus, current.opsNotes, current.suggestedStore);
+    const prevStatus = current.status;
+    const prevNote = current.opsNotes;
+    const prevStore = current.suggestedStore;
+    const snap = { id: current.id, orderId: current.orderId, nameAr: current.nameAr };
     setCancelConfirmOpen(false);
+    const updated = await onDecideOrder(current.id, nextStatus, current.opsNotes, current.suggestedStore);
+    if (updated === null) return;
+    setLastDecision({
+      ...snap,
+      prevStatus,
+      nextStatus,
+      prevNote,
+      prevStore,
+      newVersion: Number(updated?.version || Number(current.version || 1) + 1),
+    });
     message.success(`تم تسجيل القرار: ${nextStatus}`);
     setCursor(0);
   };
 
-  const handleUndo = () => {
+  const handleUndo = async () => {
     if (!lastDecision) return;
-    onDecideOrder(
-      lastDecision.id,
-      lastDecision.prevStatus,
-      lastDecision.prevNote,
-      lastDecision.prevStore
-    );
-    message.info(`تم التراجع وإرجاع الطلب ${lastDecision.orderId} إلى «${lastDecision.prevStatus}»`);
+    if (onUndoOrder) {
+      await onUndoOrder(lastDecision.id, lastDecision.prevStatus, lastDecision.newVersion);
+    } else {
+      await onDecideOrder(
+        lastDecision.id,
+        lastDecision.prevStatus,
+        lastDecision.prevNote,
+        lastDecision.prevStore
+      );
+      message.info(`تم التراجع وإرجاع الطلب ${lastDecision.orderId} إلى «${lastDecision.prevStatus}»`);
+    }
     setLastDecision(null);
     setCursor(0);
   };

@@ -230,17 +230,76 @@ async function runPhase2Tests() {
     assert.equal(storedAr.status, winner.status);
     assert.equal(storedAr.version, 2);
 
-    // 8. Verify Audit Log contains ORDERS_INGESTED, OPS_DECISION, OPS_DECISION_CONFLICT, and ACCESS_DENIED
+    // 8. Needs Review Queue: incomplete email (missing ASIN) MUST go to "يحتاج مراجعة" and NEVER be ignored
+    const brokenEmailRes = await api('/api/amazon/orders/ingest-samples', {
+      method: 'POST',
+      token: opsToken,
+      body: {
+        emails: [
+          {
+            messageId: `broken-${suffix}`,
+            subject: `Sold, ship now: 405-9999999-${suffix}`,
+            receivedAt: '2026-12-29 12:00',
+            body: `Order ID: 405-9999999-${suffix}\nProduct Name: Incomplete Order Without ASIN`,
+          },
+        ],
+      },
+    });
+    assert.equal(brokenEmailRes.status, 200);
+    assert.equal(brokenEmailRes.json.data.needsReviewCount, 1);
+
+    const reviewList = await api('/api/amazon/orders/review-queue', { token: opsToken });
+    assert.equal(reviewList.status, 200);
+    const revItem = reviewList.json.data.items.find((r) => r.messageId === `broken-${suffix}`);
+    assert.ok(revItem, 'Incomplete email MUST appear in order_email_review_queue');
+    assert.equal(revItem.status, 'يحتاج مراجعة');
+
+    const resolveRes = await api(
+      `/api/amazon/orders/review-queue/${encodeURIComponent(revItem.id)}/resolve`,
+      { method: 'POST', token: opsToken, body: {} }
+    );
+    assert.equal(resolveRes.status, 200);
+    assert.equal(resolveRes.json.data.item.status, 'تمت المراجعة');
+
+    // 9. Transactional Undo: reverts enDocId (v2 -> v3) and records OPS_DECISION_UNDO in audit_logs
+    const undoRes = await api(`/api/amazon/orders/${encodeURIComponent(enDocId)}/undo`, {
+      method: 'POST',
+      token: opsToken,
+      body: {
+        targetStatus: 'قيد المراجعة',
+        expectedVersion: 2,
+        opId: `undo_op_${suffix}`,
+      },
+    });
+    assert.equal(undoRes.status, 200);
+    assert.equal(undoRes.json.data.order.status, 'قيد المراجعة');
+    assert.equal(undoRes.json.data.order.version, 3);
+
+    // Stale Undo attempt (expectedVersion: 2 when current is 3) MUST fail with 409 Conflict
+    const staleUndo = await api(`/api/amazon/orders/${encodeURIComponent(enDocId)}/undo`, {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        targetStatus: 'ملغي',
+        expectedVersion: 2,
+        opId: `stale_undo_${suffix}`,
+      },
+    });
+    assert.equal(staleUndo.status, 409);
+
+    // 10. Verify Audit Log contains all required actions including OPS_DECISION_UNDO & ORDER_EMAIL_NEEDS_REVIEW
     const audit = await api('/api/admin/audit', { token: adminToken });
     assert.equal(audit.status, 200);
     const actions = new Set(audit.json.data.logs.map((l) => l.action));
     assert.ok(actions.has('ORDERS_INGESTED'), 'Missing ORDERS_INGESTED audit event');
     assert.ok(actions.has('OPS_DECISION'), 'Missing OPS_DECISION audit event');
     assert.ok(actions.has('OPS_DECISION_CONFLICT'), 'Missing OPS_DECISION_CONFLICT audit event');
+    assert.ok(actions.has('OPS_DECISION_UNDO'), 'Missing OPS_DECISION_UNDO audit event');
+    assert.ok(actions.has('ORDER_EMAIL_NEEDS_REVIEW'), 'Missing ORDER_EMAIL_NEEDS_REVIEW audit event');
     assert.ok(actions.has('ACCESS_DENIED'), 'Missing ACCESS_DENIED audit event');
 
     console.log(
-      'ALL PHASE 2 PART 1 TESTS PASSED ✅ (EN + AR + Multi-Item + Dedup + Idempotency + Concurrent 409 Conflict + RBAC + Audit Log)'
+      'ALL PHASE 2 PART 1 TESTS PASSED ✅ (EN + AR + Multi-Item + Dedup + Needs Review + Idempotency + Concurrent 409 + Transactional Undo + RBAC + Audit Log)'
     );
   } finally {
     server.close();

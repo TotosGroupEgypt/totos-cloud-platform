@@ -5,6 +5,7 @@ import {
   ErpUser,
   OrderStatus,
   PermissionDef,
+  ReviewQueueItem,
   SystemSettings,
 } from '../types/erp';
 import { getApiBaseUrl, getCurrentIdToken } from './firebaseClient';
@@ -122,12 +123,22 @@ export const erpApi = {
   ingestSampleOrders: () =>
     request<{
       emailsScanned: number;
-      ignoredEmails: number;
+      needsReviewCount: number;
       itemsExtracted: number;
       created: number;
       duplicatesSkipped: number;
       orders: AmazonOrder[];
+      reviewQueue: ReviewQueueItem[];
     }>('/api/amazon/orders/ingest-samples', { method: 'POST', body: {} }),
+
+  listReviewQueue: () =>
+    request<{ items: ReviewQueueItem[]; total: number }>('/api/amazon/orders/review-queue'),
+
+  resolveReviewQueueItem: (id: string) =>
+    request<{ item: ReviewQueueItem }>(
+      `/api/amazon/orders/review-queue/${encodeURIComponent(id)}/resolve`,
+      { method: 'POST', body: {} }
+    ),
 
   decideOrder: (
     id: string,
@@ -141,6 +152,20 @@ export const erpApi = {
   ) =>
     request<{ order: AmazonOrder; duplicate: boolean }>(
       `/api/amazon/orders/${encodeURIComponent(id)}/decision`,
+      { method: 'POST', body }
+    ),
+
+  undoOrderDecision: (
+    id: string,
+    body: {
+      targetStatus: OrderStatus;
+      expectedVersion: number;
+      opId: string;
+      reason?: string;
+    }
+  ) =>
+    request<{ order: AmazonOrder; duplicate: boolean }>(
+      `/api/amazon/orders/${encodeURIComponent(id)}/undo`,
       { method: 'POST', body }
     ),
 

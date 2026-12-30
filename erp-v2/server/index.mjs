@@ -502,6 +502,36 @@ export async function createErpServer() {
         return sendJson(req, res, 200, { success: true, data: { orders, total: orders.length } });
       }
 
+      // GET /api/amazon/orders/review-queue (Needs Review emails — never silently ignored)
+      if (pathname === '/api/amazon/orders/review-queue' && method === 'GET') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const statusFilter = searchParams.get('status') || 'يحتاج مراجعة';
+        const items = await repo.listReviewQueue(statusFilter);
+        return sendJson(req, res, 200, { success: true, data: { items, total: items.length } });
+      }
+
+      // POST /api/amazon/orders/review-queue/:id/resolve
+      const resolveReviewMatch = pathname.match(/^\/api\/amazon\/orders\/review-queue\/([^/]+)\/resolve$/);
+      if (resolveReviewMatch && method === 'POST') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const revId = decodeURIComponent(resolveReviewMatch[1]);
+        const updated = await repo.resolveReviewQueueItem(revId, actor);
+        if (!updated) {
+          return sendJson(req, res, 404, { success: false, message: 'عنصر المراجعة غير موجود' });
+        }
+        await repo.appendAudit({
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'ORDER_REVIEW_RESOLVED',
+          status: 'نجاح',
+          summary: `إغلاق عنصر المراجعة ${revId} (${updated.subject})`,
+          targetId: revId,
+        });
+        return sendJson(req, res, 200, { success: true, data: { item: updated } });
+      }
+
       // POST /api/amazon/orders/ingest-samples (sanitized local emails only — NEVER touches live Gmail)
       if (pathname === '/api/amazon/orders/ingest-samples' && method === 'POST') {
         if (!(await requirePerm(actor, 'ops', req, res))) return;
@@ -512,14 +542,38 @@ export async function createErpServer() {
             : SANITIZED_SAMPLE_ORDER_EMAILS;
 
         const allItems = [];
-        let ignoredEmails = 0;
+        const queuedForReview = [];
+
         for (const em of emails) {
           const parsed = parseAmazonOrderEmail(em);
-          if (!parsed.valid) {
-            ignoredEmails += 1;
-            continue;
+          if (parsed.valid && parsed.items.length > 0) {
+            allItems.push(...parsed.items);
           }
-          allItems.push(...parsed.items);
+          // NEVER ignore any email that wasn't 100% parsed!
+          if (!parsed.valid || parsed.needsReview) {
+            const revItem = await repo.addReviewQueueItem({
+              messageId: em.messageId,
+              subject: em.subject,
+              receivedAt: em.receivedAt,
+              orderId: parsed.orderId,
+              reason: parsed.reason,
+              reasonAr: parsed.reasonAr,
+              missingFields: parsed.missingFields,
+              extractedCount: parsed.items.length,
+            });
+            queuedForReview.push(revItem);
+            await repo.appendAudit({
+              actorEmail: actor.email,
+              actorName: actor.name,
+              actorRole: actor.teamCode,
+              division: 'متجر أمازون',
+              action: 'ORDER_EMAIL_NEEDS_REVIEW',
+              status: 'مرفوض',
+              summary: `إيميل يحتاج مراجعة (${revItem.id}): ${revItem.reasonAr}`,
+              targetId: revItem.id,
+              changes: { missingFields: revItem.missingFields, subject: revItem.subject },
+            });
+          }
         }
 
         const result = await repo.ingestOrderItems(allItems);
@@ -531,27 +585,31 @@ export async function createErpServer() {
           division: 'متجر أمازون',
           action: 'ORDERS_INGESTED',
           status: 'نجاح',
-          summary: `سحب ${emails.length} إيميلات تجريبية: إضافة ${result.created} وتجاهل ${result.duplicatesSkipped} مكرر`,
+          summary: `سحب ${emails.length} إيميلات: إضافة ${result.created}، تجاهل ${result.duplicatesSkipped} مكرر، تحويل ${queuedForReview.length} إلى «يحتاج مراجعة»`,
           targetId: 'orders',
           changes: {
             emailsScanned: emails.length,
-            ignoredEmails,
+            needsReviewCount: queuedForReview.length,
             itemsExtracted: allItems.length,
             created: result.created,
             duplicatesSkipped: result.duplicatesSkipped,
           },
         });
 
-        const orders = await repo.listOrders();
+        const [orders, reviewQueue] = await Promise.all([
+          repo.listOrders(),
+          repo.listReviewQueue('يحتاج مراجعة'),
+        ]);
         return sendJson(req, res, 200, {
           success: true,
           data: {
             emailsScanned: emails.length,
-            ignoredEmails,
+            needsReviewCount: queuedForReview.length,
             itemsExtracted: allItems.length,
             created: result.created,
             duplicatesSkipped: result.duplicatesSkipped,
             orders,
+            reviewQueue,
           },
         });
       }
@@ -601,6 +659,52 @@ export async function createErpServer() {
         return sendJson(req, res, 200, {
           success: true,
           data: { updated, conflicts },
+        });
+      }
+
+      // POST /api/amazon/orders/:id/undo (Transactional Undo with explicit OPS_DECISION_UNDO audit log)
+      const undoMatch = pathname.match(/^\/api\/amazon\/orders\/([^/]+)\/undo$/);
+      if (undoMatch && method === 'POST') {
+        if (!(await requirePerm(actor, 'ops', req, res))) return;
+        const docId = decodeURIComponent(undoMatch[1]);
+        const body = await readJsonBody(req);
+        const targetStatus = String(body.targetStatus || 'قيد المراجعة').trim();
+        const expectedVersion = Number(body.expectedVersion);
+
+        if (!OPS_DECISION_STATUSES.includes(targetStatus)) {
+          return sendJson(req, res, 400, { success: false, message: 'الحالة المستهدفة للتراجع غير صالحة' });
+        }
+        if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+          return sendJson(req, res, 400, {
+            success: false,
+            message: 'يجب إرسال رقم إصدار السجل (expectedVersion) للتراجع الآمن',
+          });
+        }
+
+        const result = await repo.undoOrderDecision({
+          docId,
+          targetStatus,
+          expectedVersion,
+          opId: body.opId,
+          reason: body.reason,
+          actor,
+        });
+
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            conflict: Boolean(result.conflict),
+            message: result.message,
+            data: result.currentOrder ? { currentOrder: result.currentOrder } : undefined,
+          });
+        }
+
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            order: result.order,
+            duplicate: Boolean(result.duplicate),
+          },
         });
       }
 
