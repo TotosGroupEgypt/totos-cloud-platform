@@ -177,4 +177,113 @@ export const erpApi = {
       updated: AmazonOrder[];
       conflicts: Array<{ id: string; message: string; currentOrder?: AmazonOrder | null }>;
     }>('/api/amazon/orders/bulk-decision', { method: 'POST', body }),
+
+  // Phase 2 Part 2A: Purchasing & Custody
+  getShoppingList: () => request<import('../types/erp').ShoppingListResponse>('/api/purchasing/shopping-list'),
+
+  listPurchasesArchive: (params?: { type?: string; custodyId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.type) qs.set('type', params.type);
+    if (params?.custodyId) qs.set('custodyId', params.custodyId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ items: import('../types/erp').PurchaseArchiveEntry[]; total: number }>(
+      `/api/purchasing/archive${suffix}`
+    );
+  },
+
+  confirmPurchase: (body: {
+    asin: string;
+    qty: number;
+    storeName?: string;
+    branch?: string;
+    notes?: string;
+    opId: string;
+  }) =>
+    request<{
+      purchase: import('../types/erp').PurchaseArchiveEntry;
+      updatedOrders: AmazonOrder[];
+      duplicate: boolean;
+    }>('/api/purchasing/buy', { method: 'POST', body }),
+
+  undoPurchase: (body: { purchaseId: string; opId: string }) =>
+    request<{ purchase: import('../types/erp').PurchaseArchiveEntry; duplicate: boolean }>(
+      '/api/purchasing/undo',
+      { method: 'POST', body }
+    ),
+
+  submitVisaRound: (body: {
+    opId: string;
+    receipts: Array<{
+      amount: number;
+      storeName?: string;
+      branch?: string;
+      notes?: string;
+      imageBase64?: string;
+      mimeType?: string;
+      fileName?: string;
+    }>;
+  }) =>
+    request<{
+      roundId: string;
+      roundTotal: number;
+      custody: import('../types/erp').CustodyRecord;
+      entries: import('../types/erp').PurchaseArchiveEntry[];
+      duplicate: boolean;
+    }>('/api/purchasing/visa-round', { method: 'POST', body }),
+
+  getCustodyOverview: () => request<import('../types/erp').CustodyOverview>('/api/custody/overview'),
+
+  topUpCustody: (body: {
+    amount: number;
+    method: import('../types/erp').PaymentMethod;
+    runnerName?: string;
+    notes?: string;
+    proofBase64?: string;
+    proofMimeType?: string;
+    proofFileName?: string;
+    opId: string;
+  }) =>
+    request<{
+      custody: import('../types/erp').CustodyRecord;
+      topup: import('../types/erp').CustodyTopUpRecord;
+      previousCustodyId: string;
+      previousAvailable: number;
+      duplicate: boolean;
+    }>('/api/custody/topup', { method: 'POST', body }),
+
+  addCustodyExtraExpense: (body: {
+    amount: number;
+    reason: string;
+    receiptBase64?: string;
+    receiptMimeType?: string;
+    receiptFileName?: string;
+    opId: string;
+  }) =>
+    request<{
+      custody: import('../types/erp').CustodyRecord;
+      entry: import('../types/erp').PurchaseArchiveEntry;
+      duplicate: boolean;
+    }>('/api/custody/extra-expense', { method: 'POST', body }),
+
+  settleCustody: (body: { notes?: string; opId: string }) =>
+    request<{ custody: import('../types/erp').CustodyRecord; duplicate: boolean }>(
+      '/api/custody/settle',
+      { method: 'POST', body }
+    ),
+
+  fetchPrivateFileBlobUrl: async (fileId: string): Promise<{ url: string; mimeType: string }> => {
+    const token = await getCurrentIdToken();
+    const base = getApiBaseUrl();
+    const res = await fetch(`${base}/api/files/${encodeURIComponent(fileId)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('تعذّر تحميل الملف الخاص — تأكد من الصلاحيات');
+    }
+    const blob = await res.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: res.headers.get('Content-Type') || blob.type || 'application/octet-stream',
+    };
+  },
 };

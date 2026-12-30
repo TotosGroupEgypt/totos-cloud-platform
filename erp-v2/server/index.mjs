@@ -193,6 +193,28 @@ export async function createErpServer() {
     return false;
   }
 
+  async function requireAnyPerm(user, permKeys, req, res) {
+    const perms = user.effectivePermissions || [];
+    if (perms.includes('admin') || permKeys.some((k) => perms.includes(k))) {
+      return true;
+    }
+    await repo.appendAudit({
+      actorEmail: user.email,
+      actorName: user.name,
+      actorRole: user.teamCode,
+      division: 'الإدارة',
+      action: 'ACCESS_DENIED',
+      status: 'مرفوض',
+      summary: `رفض وصول بدون صلاحية (${permKeys.join(' | ')}) إلى ${req.method} ${req.url}`,
+      targetId: req.url,
+    });
+    sendJson(req, res, 403, {
+      success: false,
+      message: 'لا تملك الصلاحية المطلوبة لتنفيذ هذا الإجراء',
+    });
+    return false;
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
@@ -756,6 +778,267 @@ export async function createErpServer() {
             duplicate: Boolean(result.duplicate),
           },
         });
+      }
+
+      // ==================== PHASE 2 PART 2A: PURCHASING & CUSTODY ====================
+
+      // GET /api/purchasing/shopping-list
+      if (pathname === '/api/purchasing/shopping-list' && method === 'GET') {
+        if (!(await requirePerm(actor, 'procurement', req, res))) return;
+        const shoppingList = await repo.getShoppingList();
+        return sendJson(req, res, 200, { success: true, data: shoppingList });
+      }
+
+      // GET /api/purchasing/archive
+      if (pathname === '/api/purchasing/archive' && method === 'GET') {
+        if (!(await requireAnyPerm(actor, ['procurement', 'proc_visa', 'proc_custody'], req, res))) return;
+        const type = searchParams.get('type') || 'ALL';
+        const custodyId = searchParams.get('custodyId') || '';
+        const items = await repo.listPurchasesArchive({ type, custodyId });
+        return sendJson(req, res, 200, { success: true, data: { items, total: items.length } });
+      }
+
+      // POST /api/purchasing/buy (FIFO partial or full purchase)
+      if (pathname === '/api/purchasing/buy' && method === 'POST') {
+        if (!(await requirePerm(actor, 'procurement', req, res))) return;
+        const body = await readJsonBody(req);
+        const result = await repo.confirmPurchase({
+          asin: body.asin,
+          qty: body.qty,
+          storeName: body.storeName,
+          branch: body.branch,
+          notes: body.notes,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            purchase: result.purchase,
+            updatedOrders: result.updatedOrders || [],
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // POST /api/purchasing/undo (Transactional reversal of an item purchase)
+      if (pathname === '/api/purchasing/undo' && method === 'POST') {
+        if (!(await requirePerm(actor, 'procurement', req, res))) return;
+        const body = await readJsonBody(req);
+        const result = await repo.undoPurchase({
+          purchaseId: body.purchaseId,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            purchase: result.purchase,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // POST /api/purchasing/visa-round (Close round + upload PRIVATE receipts + deduct from active custody)
+      if (pathname === '/api/purchasing/visa-round' && method === 'POST') {
+        if (!(await requirePerm(actor, 'proc_visa', req, res))) return;
+        const body = await readJsonBody(req, 6 * 1024 * 1024);
+        const rawReceipts = Array.isArray(body.receipts) ? body.receipts : [];
+        if (rawReceipts.length === 0) {
+          return sendJson(req, res, 400, {
+            success: false,
+            message: 'يرجى إضافة ريسيت واحد على الأقل لتقفيل الجولة',
+          });
+        }
+
+        const preparedReceipts = [];
+        for (const r of rawReceipts) {
+          let receiptFileId = '';
+          if (r.imageBase64) {
+            const saved = await repo.savePrivateFile({
+              base64: r.imageBase64,
+              mimeType: r.mimeType,
+              fileName: r.fileName || 'visa-receipt.jpg',
+              category: 'visa_receipt',
+              uploadedBy: actor,
+            });
+            receiptFileId = saved.fileId;
+          }
+          preparedReceipts.push({
+            amount: r.amount,
+            storeName: r.storeName,
+            branch: r.branch,
+            notes: r.notes,
+            receiptFileId,
+          });
+        }
+
+        const result = await repo.submitVisaReceiptsRound({
+          receipts: preparedReceipts,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            roundId: result.roundId,
+            roundTotal: result.roundTotal,
+            custody: result.custody,
+            entries: result.entries,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // GET /api/custody/overview
+      if (pathname === '/api/custody/overview' && method === 'GET') {
+        if (!(await requireAnyPerm(actor, ['proc_custody', 'procurement', 'proc_visa'], req, res))) return;
+        const overview = await repo.getCustodyOverview();
+        return sendJson(req, res, 200, { success: true, data: overview });
+      }
+
+      // POST /api/custody/topup (ADMIN ONLY — automatic rollover of previous open custody)
+      if (pathname === '/api/custody/topup' && method === 'POST') {
+        if (!(await requirePerm(actor, 'admin', req, res))) return;
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        let proofFileId = '';
+        if (body.proofBase64) {
+          const saved = await repo.savePrivateFile({
+            base64: body.proofBase64,
+            mimeType: body.proofMimeType,
+            fileName: body.proofFileName || 'custody-topup-proof.jpg',
+            category: 'custody_topup_proof',
+            uploadedBy: actor,
+          });
+          proofFileId = saved.fileId;
+        }
+        const result = await repo.topUpCustody({
+          amount: body.amount,
+          method: String(body.method || '').trim(),
+          runnerName: body.runnerName,
+          notes: body.notes,
+          proofFileId,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 201, {
+          success: true,
+          data: {
+            custody: result.custody,
+            topup: result.topup,
+            previousCustodyId: result.previousCustodyId,
+            previousAvailable: result.previousAvailable,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // POST /api/custody/extra-expense (Record extra expense on active custody)
+      if (pathname === '/api/custody/extra-expense' && method === 'POST') {
+        if (!(await requireAnyPerm(actor, ['proc_custody', 'procurement'], req, res))) return;
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        let receiptFileId = '';
+        if (body.receiptBase64) {
+          const saved = await repo.savePrivateFile({
+            base64: body.receiptBase64,
+            mimeType: body.receiptMimeType,
+            fileName: body.receiptFileName || 'extra-expense-receipt.jpg',
+            category: 'extra_expense_receipt',
+            uploadedBy: actor,
+          });
+          receiptFileId = saved.fileId;
+        }
+        const result = await repo.addCustodyExtraExpense({
+          amount: body.amount,
+          reason: body.reason,
+          receiptFileId,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 201, {
+          success: true,
+          data: {
+            custody: result.custody,
+            entry: result.entry,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // POST /api/custody/settle (ADMIN ONLY — manually close active custody)
+      if (pathname === '/api/custody/settle' && method === 'POST') {
+        if (!(await requirePerm(actor, 'admin', req, res))) return;
+        const body = await readJsonBody(req);
+        const result = await repo.settleActiveCustody({
+          notes: body.notes,
+          opId: body.opId,
+          actor,
+        });
+        if (!result.ok) {
+          return sendJson(req, res, result.statusCode || 400, {
+            success: false,
+            message: result.message,
+          });
+        }
+        return sendJson(req, res, 200, {
+          success: true,
+          data: {
+            custody: result.custody,
+            duplicate: Boolean(result.duplicate),
+          },
+        });
+      }
+
+      // GET /api/files/:fileId (AUTHENTICATED PRIVATE RECEIPT/PROOF DOWNLOAD — ZERO PUBLIC LINKS)
+      const fileMatch = pathname.match(/^\/api\/files\/([^/]+)$/);
+      if (fileMatch && method === 'GET') {
+        if (!(await requireAnyPerm(actor, ['procurement', 'proc_visa', 'proc_custody'], req, res))) return;
+        const fileId = decodeURIComponent(fileMatch[1]);
+        const file = await repo.getPrivateFile(fileId);
+        if (!file) {
+          return sendJson(req, res, 404, { success: false, message: 'الملف غير موجود' });
+        }
+        const buf = Buffer.from(file.dataBase64, 'base64');
+        res.writeHead(200, {
+          'Content-Type': file.mimeType || 'application/octet-stream',
+          'Content-Length': String(buf.length),
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': `inline; filename="${encodeURIComponent(file.fileName || file.id)}"`,
+          ...corsHeaders(req),
+        });
+        res.end(buf);
+        return;
       }
 
       return sendJson(req, res, 404, { success: false, message: 'نقطة النهاية غير موجودة' });

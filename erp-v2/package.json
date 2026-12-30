@@ -13,6 +13,7 @@
     "test:rules": "node server/test-rules.mjs",
     "test:phase1": "node server/test-phase1.mjs",
     "test:phase2": "node server/test-phase2-part1.mjs",
+    "test:phase2a": "node server/test-phase2-part2a.mjs",
     "typecheck": "tsc --noEmit",
     "cap:sync": "cap sync"
   },

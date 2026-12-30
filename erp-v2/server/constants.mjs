@@ -18,6 +18,25 @@ export const OPS_DECISION_STATUSES = [
   'ملغي',
 ];
 
+export const PAYMENT_METHODS = [
+  'تحويل بنكي',
+  'انستا باي',
+  'فودافون كاش',
+  'نقدي',
+];
+
+export const CUSTODY_STATUSES = [
+  'مفتوحة / جارية',
+  'تمت التسوية',
+];
+
+export const ALLOWED_RECEIPT_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+];
+
 export const PERMISSION_CATALOG = [
   // الإدارة والموارد
   { key: 'admin', label: 'الإدارة العامة والصلاحيات', group: 'الإدارة والموارد' },

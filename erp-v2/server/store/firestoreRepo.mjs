@@ -1,12 +1,25 @@
 import {
+  ALLOWED_RECEIPT_MIMES,
   ALL_PERMISSION_KEYS,
   DEFAULT_ROLES,
   FOUNDER_EMAIL,
+  PAYMENT_METHODS,
   sanitizePermissions,
 } from '../constants.mjs';
 
 function nowIsoShort() {
   return new Date().toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function round2(val) {
+  return Math.round((Number(val) + Number.EPSILON) * 100) / 100;
+}
+
+function makeAuditId() {
+  return `AUD-${Date.now().toString(36).toUpperCase()}-${Math.random()
+    .toString(36)
+    .slice(2, 5)
+    .toUpperCase()}`;
 }
 
 const DEV_SEED_PASSWORD = 'Totos@2026!';
@@ -85,6 +98,10 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
   const ordersCol = db.collection('orders');
   const idempotencyCol = db.collection('idempotency_keys');
   const reviewQueueCol = db.collection('order_email_review_queue');
+  const purchasesArchiveCol = db.collection('purchases_archive');
+  const custodyLedgerCol = db.collection('custody_ledger');
+  const custodyTopupsCol = db.collection('custody_topups');
+  const privateFilesCol = db.collection('private_files');
 
   async function ensureAuthUser(email, displayName, password) {
     try {
@@ -100,6 +117,33 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
       }
       throw err;
     }
+  }
+
+  async function ensureInitialCustody() {
+    if (!isEmulator) return;
+    const existing = await custodyLedgerCol.limit(1).get();
+    if (!existing.empty) return;
+    const now = nowIsoShort();
+    const ymd = now.slice(0, 10).replace(/-/g, '');
+    const id = `CST-${ymd}-1`;
+    await custodyLedgerCol.doc(id).set({
+      id,
+      date: now.slice(0, 10),
+      runnerName: 'كريم حسن (مسئول المشتريات)',
+      carriedOverBalance: 0,
+      addedAmount: 5000,
+      cashReceived: 5000,
+      totalPurchases: 0,
+      extraExpenses: 0,
+      remainingBalance: 5000,
+      status: 'مفتوحة / جارية',
+      notes: 'عهدة افتتاحية تجريبية للمرحلة 2',
+      createdAt: now,
+      updatedAt: now,
+      epochMs: Date.now(),
+      settledAt: '',
+      settledBy: '',
+    });
   }
 
   /**
@@ -118,6 +162,7 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
             await ensureAuthUser(u.email, u.name || u.email, DEV_SEED_PASSWORD);
           }
         }
+        await ensureInitialCustody();
       }
       return;
     }
@@ -171,6 +216,7 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
       for (const u of SEED_USERS) {
         await ensureAuthUser(u.email, u.name, DEV_SEED_PASSWORD);
       }
+      await ensureInitialCustody();
     }
   }
 
@@ -740,6 +786,926 @@ export function createFirestoreRepository({ db, auth, isEmulator }) {
       };
       await ref.set(updated);
       return updated;
+    },
+
+    // ==================== PRIVATE FILE STORAGE (ZERO PUBLIC URLS) ====================
+
+    async savePrivateFile({ base64, mimeType, fileName, category, uploadedBy }) {
+      const raw = String(base64 || '').trim();
+      const cleanedBase64 = raw.includes('base64,') ? raw.split('base64,').pop() : raw;
+      const inferredMime =
+        mimeType ||
+        (raw.startsWith('data:') ? raw.slice(5, raw.indexOf(';')) : 'image/jpeg');
+
+      if (!ALLOWED_RECEIPT_MIMES.includes(inferredMime)) {
+        throw Object.assign(
+          new Error('صيغة الملف غير مدعومة — المسموح: JPG, PNG, WebP, PDF'),
+          { statusCode: 400 }
+        );
+      }
+      if (!cleanedBase64 || cleanedBase64.length < 8) {
+        throw Object.assign(new Error('محتوى الملف فارغ أو غير صالح'), { statusCode: 400 });
+      }
+      const byteLength = Buffer.from(cleanedBase64, 'base64').length;
+      if (byteLength > 2 * 1024 * 1024) {
+        throw Object.assign(new Error('حجم الملف يتجاوز الحد الأقصى (2 ميجابايت)'), {
+          statusCode: 413,
+        });
+      }
+
+      const fileId = `FILE-${Date.now().toString(36).toUpperCase()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)
+        .toUpperCase()}`;
+      const record = {
+        id: fileId,
+        fileName: String(fileName || `${fileId}.${inferredMime.split('/')[1] || 'bin'}`).slice(0, 140),
+        mimeType: inferredMime,
+        sizeBytes: byteLength,
+        category: String(category || 'receipt'),
+        visibility: 'PRIVATE',
+        dataBase64: cleanedBase64,
+        uploadedBy: uploadedBy?.email || '',
+        uploadedByName: uploadedBy?.name || '',
+        uploadedAt: nowIsoShort(),
+        epochMs: Date.now(),
+      };
+      await privateFilesCol.doc(fileId).set(record);
+      return {
+        fileId,
+        fileName: record.fileName,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      };
+    },
+
+    async getPrivateFile(fileId) {
+      const snap = await privateFilesCol.doc(String(fileId)).get();
+      if (!snap.exists) return null;
+      return { id: snap.id, ...snap.data() };
+    },
+
+    // ==================== PHASE 2 PART 2A: PURCHASING & CUSTODY ====================
+
+    async getShoppingList() {
+      const snap = await ordersCol.where('status', '==', 'مطلوب شراء').get();
+      const orders = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((o) => Math.max(0, Number(o.qty || 0) - Number(o.purchasedQty || 0)) > 0);
+
+      // FIFO sort: earliest shipBy -> earliest orderDate -> id
+      orders.sort((a, b) => {
+        const s = String(a.shipBy || '').localeCompare(String(b.shipBy || ''));
+        if (s !== 0) return s;
+        const d = String(a.orderDate || '').localeCompare(String(b.orderDate || ''));
+        if (d !== 0) return d;
+        return String(a.id).localeCompare(String(b.id));
+      });
+
+      const byAsin = new Map();
+      for (const o of orders) {
+        const remaining = Math.max(0, Number(o.qty || 0) - Number(o.purchasedQty || 0));
+        if (!byAsin.has(o.asin)) {
+          byAsin.set(o.asin, {
+            asin: o.asin,
+            nameAr: o.nameAr,
+            nameEn: o.nameEn,
+            amazonLink: o.amazonLink,
+            imageColor: o.imageColor || pickOrderColor(o.asin),
+            imageLabel: o.imageLabel || String(o.nameAr || o.asin).slice(0, 20),
+            unitPriceEgp: Number(o.unitPriceEgp || 0),
+            suggestedStore: o.suggestedStore || 'فتح الله — سموحة',
+            earliestShipBy: o.shipBy,
+            totalQty: 0,
+            purchasedQty: 0,
+            remainingQty: 0,
+            opsNotesList: [],
+            linkedOrders: [],
+          });
+        }
+        const entry = byAsin.get(o.asin);
+        entry.totalQty += Number(o.qty || 0);
+        entry.purchasedQty += Number(o.purchasedQty || 0);
+        entry.remainingQty += remaining;
+        if (o.shipBy && (!entry.earliestShipBy || o.shipBy < entry.earliestShipBy)) {
+          entry.earliestShipBy = o.shipBy;
+        }
+        if (o.opsNotes && !entry.opsNotesList.includes(o.opsNotes)) {
+          entry.opsNotesList.push(o.opsNotes);
+        }
+        entry.linkedOrders.push({
+          docId: o.id,
+          orderId: o.orderId,
+          qty: Number(o.qty || 0),
+          purchasedQty: Number(o.purchasedQty || 0),
+          remainingQty: remaining,
+          shipBy: o.shipBy,
+          orderDate: o.orderDate,
+          version: Number(o.version || 1),
+        });
+      }
+
+      const items = [...byAsin.values()]
+        .map((it) => ({
+          ...it,
+          opsNotes: it.opsNotesList.join(' • '),
+          linkedOrderIds: it.linkedOrders.map((lo) => lo.orderId),
+        }))
+        .sort((a, b) => String(a.earliestShipBy || '').localeCompare(String(b.earliestShipBy || '')));
+
+      return {
+        totalActiveOrders: orders.length,
+        uniqueAsins: items.length,
+        totalRemainingQty: items.reduce((acc, it) => acc + it.remainingQty, 0),
+        items,
+      };
+    },
+
+    /**
+     * Transactional FIFO Purchase Confirmation (partial or full)
+     * - Allocates qty across active `مطلوب شراء` orders for `asin` in strict FIFO order.
+     * - Updates `purchasedQty` and transitions to `تم الشراء` when fully bought.
+     * - Writes `ITEM_PURCHASE` record in `purchases_archive` with `costEgp: 0`
+     *   (per SYSTEM_SPEC Rule 7: actual custody spend is calculated exclusively from `VISA-RECEIPT`).
+     * - Idempotent via `opId` and fully reversible via `undoPurchase`.
+     */
+    async confirmPurchase({ asin, qty, storeName, branch, notes, opId, actor }) {
+      const normalizedAsin = String(asin || '').trim().toUpperCase();
+      const buyQty = Math.floor(Number(qty || 0));
+      if (!normalizedAsin) {
+        return { ok: false, statusCode: 400, message: 'يرجى تحديد رمز المنتج (ASIN)' };
+      }
+      if (!Number.isInteger(buyQty) || buyQty <= 0) {
+        return { ok: false, statusCode: 400, message: 'الكمية المشتراة يجب أن تكون رقماً صحيحاً أكبر من صفر' };
+      }
+
+      const idemRef = opId ? idempotencyCol.doc(`BUY_${String(opId).slice(0, 100)}`) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const existingId = idemSnap.data().purchaseId;
+            const pSnap = existingId ? await tx.get(purchasesArchiveCol.doc(existingId)) : null;
+            return {
+              ok: true,
+              duplicate: true,
+              purchase: pSnap?.exists ? { id: pSnap.id, ...pSnap.data() } : null,
+            };
+          }
+        }
+
+        const ordersSnap = await tx.get(
+          ordersCol.where('asin', '==', normalizedAsin).where('status', '==', 'مطلوب شراء')
+        );
+        const candidates = ordersSnap.docs
+          .map((d) => ({ id: d.id, ref: d.ref, data: d.data() }))
+          .filter((o) => Math.max(0, Number(o.data.qty || 0) - Number(o.data.purchasedQty || 0)) > 0);
+
+        // Strict FIFO order
+        candidates.sort((a, b) => {
+          const s = String(a.data.shipBy || '').localeCompare(String(b.data.shipBy || ''));
+          if (s !== 0) return s;
+          const d = String(a.data.orderDate || '').localeCompare(String(b.data.orderDate || ''));
+          if (d !== 0) return d;
+          return String(a.id).localeCompare(String(b.id));
+        });
+
+        const totalRemaining = candidates.reduce(
+          (sum, c) => sum + Math.max(0, Number(c.data.qty || 0) - Number(c.data.purchasedQty || 0)),
+          0
+        );
+
+        if (totalRemaining <= 0) {
+          return {
+            ok: false,
+            statusCode: 409,
+            message: 'لا توجد كمية متبقية للشراء لهذا الصنف (ربما تم شراؤه بالفعل)',
+          };
+        }
+        if (buyQty > totalRemaining) {
+          return {
+            ok: false,
+            statusCode: 409,
+            message: `الكمية المطلوبة (${buyQty}) أكبر من المتبقي في القائمة (${totalRemaining})`,
+          };
+        }
+
+        const activeCustodySnap = await tx.get(
+          custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+        );
+        const activeCustodyId = activeCustodySnap.empty ? '' : activeCustodySnap.docs[0].id;
+
+        const now = nowIsoShort();
+        let leftToAllocate = buyQty;
+        const allocations = [];
+        const updatedOrders = [];
+
+        for (const c of candidates) {
+          if (leftToAllocate <= 0) break;
+          const prevPurchased = Number(c.data.purchasedQty || 0);
+          const totalOrderQty = Number(c.data.qty || 0);
+          const canTake = Math.min(leftToAllocate, totalOrderQty - prevPurchased);
+          if (canTake <= 0) continue;
+
+          const newPurchased = prevPurchased + canTake;
+          const newStatus = newPurchased >= totalOrderQty ? 'تم الشراء' : 'مطلوب شراء';
+          const updatedOrder = {
+            ...c.data,
+            id: c.id,
+            purchasedQty: newPurchased,
+            status: newStatus,
+            version: Number(c.data.version || 1) + 1,
+            lastUpdated: now,
+          };
+
+          tx.set(c.ref, updatedOrder);
+          updatedOrders.push(updatedOrder);
+          allocations.push({
+            docId: c.id,
+            orderId: c.data.orderId,
+            allocatedQty: canTake,
+            prevPurchasedQty: prevPurchased,
+            newPurchasedQty: newPurchased,
+            prevStatus: c.data.status,
+            newStatus,
+          });
+          leftToAllocate -= canTake;
+        }
+
+        const purchaseId = `PUR-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .slice(2, 5)
+          .toUpperCase()}`;
+        const sampleOrder = candidates[0].data;
+        const purchaseRecord = {
+          id: purchaseId,
+          type: 'ITEM_PURCHASE',
+          timestamp: now,
+          epochMs: Date.now(),
+          custodyId: activeCustodyId,
+          asin: normalizedAsin,
+          productName: sampleOrder.nameAr || sampleOrder.nameEn || normalizedAsin,
+          qty: buyQty,
+          linkedOrderIds: allocations.map((a) => a.orderId),
+          allocations,
+          costEgp: 0, // Actual spend is exclusively from VISA-RECEIPT per SYSTEM_SPEC Rule 7
+          storeName: String(storeName || sampleOrder.suggestedStore || '').trim(),
+          branch: String(branch || '').trim(),
+          notes: String(notes || '').trim(),
+          receiptFileId: '',
+          purchasedBy: actor.email,
+          purchasedByName: actor.name,
+          undone: false,
+          undoneBy: '',
+          undoneAt: '',
+        };
+
+        tx.set(purchasesArchiveCol.doc(purchaseId), purchaseRecord);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            purchaseId,
+            actorEmail: actor.email,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'PURCHASE_CONFIRMED',
+          status: 'نجاح',
+          summary: `تأكيد شراء ${buyQty} قطعة من ${normalizedAsin} (${purchaseRecord.productName}) — أوردرات: ${purchaseRecord.linkedOrderIds.join(', ')}`,
+          targetId: purchaseId,
+          changes: { asin: normalizedAsin, qty: buyQty, allocations, storeName: purchaseRecord.storeName },
+        });
+
+        return { ok: true, duplicate: false, purchase: purchaseRecord, updatedOrders };
+      });
+    },
+
+    /**
+     * Transactional Undo of an ITEM_PURCHASE
+     */
+    async undoPurchase({ purchaseId, opId, actor }) {
+      const pid = String(purchaseId || '').trim();
+      if (!pid) {
+        return { ok: false, statusCode: 400, message: 'معرّف عملية الشراء غير صالح' };
+      }
+
+      const purchaseRef = purchasesArchiveCol.doc(pid);
+      const idemRef = opId ? idempotencyCol.doc(`UNDO_BUY_${String(opId).slice(0, 100)}`) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const pSnap = await tx.get(purchaseRef);
+            return {
+              ok: true,
+              duplicate: true,
+              purchase: pSnap.exists ? { id: pSnap.id, ...pSnap.data() } : null,
+            };
+          }
+        }
+
+        const pSnap = await tx.get(purchaseRef);
+        if (!pSnap.exists) {
+          return { ok: false, statusCode: 404, message: 'عملية الشراء غير موجودة' };
+        }
+        const purchase = { id: pSnap.id, ...pSnap.data() };
+        if (purchase.type !== 'ITEM_PURCHASE') {
+          return { ok: false, statusCode: 400, message: 'لا يمكن التراجع إلا عن عمليات شراء الأصناف' };
+        }
+        if (purchase.undone) {
+          return { ok: false, statusCode: 409, message: 'تم التراجع عن عملية الشراء هذه مسبقاً' };
+        }
+
+        const allocations = Array.isArray(purchase.allocations) ? purchase.allocations : [];
+        const orderSnaps = [];
+        for (const alloc of allocations) {
+          const ref = ordersCol.doc(alloc.docId);
+          const snap = await tx.get(ref);
+          if (!snap.exists) {
+            return { ok: false, statusCode: 409, message: `تعذّر التراجع: الطلب ${alloc.orderId} غير موجود` };
+          }
+          const ord = snap.data();
+          if (ord.status === 'تم الاستلام بالمخزن' || ord.status === 'ملغي') {
+            return {
+              ok: false,
+              statusCode: 409,
+              message: `تعذّر التراجع لأن الطلب ${alloc.orderId} انتقل بالفعل إلى «${ord.status}»`,
+            };
+          }
+          if (Number(ord.purchasedQty || 0) < Number(alloc.allocatedQty || 0)) {
+            return {
+              ok: false,
+              statusCode: 409,
+              message: `تعذّر التراجع بسبب تغيّر الكمية المشتراة للطلب ${alloc.orderId}`,
+            };
+          }
+          orderSnaps.push({ ref, ord, alloc });
+        }
+
+        const now = nowIsoShort();
+        for (const { ref, ord, alloc } of orderSnaps) {
+          const revertedQty = Math.max(0, Number(ord.purchasedQty || 0) - Number(alloc.allocatedQty || 0));
+          tx.set(ref, {
+            ...ord,
+            purchasedQty: revertedQty,
+            status: 'مطلوب شراء',
+            version: Number(ord.version || 1) + 1,
+            lastUpdated: now,
+          });
+        }
+
+        const updatedPurchase = {
+          ...purchase,
+          undone: true,
+          undoneBy: actor.email,
+          undoneByName: actor.name,
+          undoneAt: now,
+        };
+        tx.set(purchaseRef, updatedPurchase);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            purchaseId: pid,
+            actorEmail: actor.email,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'PURCHASE_UNDONE',
+          status: 'نجاح',
+          summary: `تراجع عن شراء ${purchase.qty} قطعة من ${purchase.asin} (${purchase.productName}) وإعادتها إلى قائمة المشتريات`,
+          targetId: pid,
+          changes: { allocations },
+        });
+
+        return { ok: true, duplicate: false, purchase: updatedPurchase };
+      });
+    },
+
+    /**
+     * Transactional Visa Receipts Round Submission
+     * - Writes `VISA-RECEIPT` entries into `purchases_archive` with PRIVATE receiptFileId.
+     * - Deducts ONLY `VISA-RECEIPT` amounts from the active open custody (SYSTEM_SPEC Rule 7).
+     */
+    async submitVisaReceiptsRound({ receipts, opId, actor }) {
+      if (!Array.isArray(receipts) || receipts.length === 0) {
+        return { ok: false, statusCode: 400, message: 'يرجى إضافة ريسيت واحد على الأقل لتقفيل الجولة' };
+      }
+
+      const validatedReceipts = [];
+      for (let i = 0; i < receipts.length; i++) {
+        const r = receipts[i];
+        const amount = round2(Number(r.amount || 0));
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return {
+            ok: false,
+            statusCode: 400,
+            message: `قيمة الريسيت رقم ${i + 1} يجب أن تكون أكبر من صفر`,
+          };
+        }
+        validatedReceipts.push({
+          amount,
+          storeName: String(r.storeName || 'سوبر ماركت').trim(),
+          branch: String(r.branch || '').trim(),
+          notes: String(r.notes || '').trim(),
+          receiptFileId: String(r.receiptFileId || '').trim(),
+        });
+      }
+
+      const idemRef = opId ? idempotencyCol.doc(`VISA_${String(opId).slice(0, 100)}`) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const activeSnap = await tx.get(
+              custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+            );
+            return {
+              ok: true,
+              duplicate: true,
+              roundId: idemSnap.data().roundId,
+              custody: activeSnap.empty ? null : { id: activeSnap.docs[0].id, ...activeSnap.docs[0].data() },
+              entries: [],
+            };
+          }
+        }
+
+        const activeSnap = await tx.get(
+          custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+        );
+        if (activeSnap.empty) {
+          return {
+            ok: false,
+            statusCode: 409,
+            message: 'لا توجد عهدة مفتوحة حالياً — يرجى شحن عهدة جديدة من الإدارة أولاً',
+          };
+        }
+
+        const custodyDoc = activeSnap.docs[0];
+        const custody = { id: custodyDoc.id, ...custodyDoc.data() };
+        const now = nowIsoShort();
+        const roundId = `RND-${now.slice(0, 10).replace(/-/g, '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+
+        let roundTotal = 0;
+        const createdEntries = [];
+        const baseEpoch = Date.now();
+
+        for (let idx = 0; idx < validatedReceipts.length; idx++) {
+          const r = validatedReceipts[idx];
+          roundTotal = round2(roundTotal + r.amount);
+          const entryId = `VR-${baseEpoch.toString(36).toUpperCase()}-${idx + 1}`;
+          const entry = {
+            id: entryId,
+            type: 'VISA-RECEIPT',
+            timestamp: now,
+            epochMs: baseEpoch + idx,
+            custodyId: custody.id,
+            asin: 'VISA-RECEIPT',
+            productName: `ريسيت جولة شراء — ${r.storeName}${r.branch ? ` (${r.branch})` : ''}`,
+            qty: 1,
+            linkedOrderIds: [roundId],
+            roundId,
+            costEgp: r.amount,
+            storeName: r.storeName,
+            branch: r.branch,
+            notes: r.notes,
+            receiptFileId: r.receiptFileId,
+            purchasedBy: actor.email,
+            purchasedByName: actor.name,
+            undone: false,
+          };
+          tx.set(purchasesArchiveCol.doc(entryId), entry);
+          createdEntries.push(entry);
+        }
+
+        const newTotalPurchases = round2(Number(custody.totalPurchases || 0) + roundTotal);
+        const newRemaining = round2(
+          Number(custody.cashReceived || 0) - newTotalPurchases - Number(custody.extraExpenses || 0)
+        );
+        const updatedCustody = {
+          ...custody,
+          totalPurchases: newTotalPurchases,
+          remainingBalance: newRemaining,
+          updatedAt: now,
+        };
+        tx.set(custodyDoc.ref, updatedCustody);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            roundId,
+            custodyId: custody.id,
+            roundTotal,
+            actorEmail: actor.email,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'VISA_ROUND_SUBMITTED',
+          status: 'نجاح',
+          summary: `تقفيل جولة مشتريات (${roundId}) بعدد ${validatedReceipts.length} ريسيت بقيمة ${roundTotal.toFixed(2)} ج.م — المتبقي بالعهدة ${custody.id}: ${newRemaining.toFixed(2)} ج.م`,
+          targetId: custody.id,
+          changes: { roundId, receiptCount: validatedReceipts.length, roundTotal, newRemaining },
+        });
+
+        return {
+          ok: true,
+          duplicate: false,
+          roundId,
+          roundTotal,
+          custody: updatedCustody,
+          entries: createdEntries,
+        };
+      });
+    },
+
+    async listPurchasesArchive({ limit = 100, type = 'ALL', custodyId = '' } = {}) {
+      const snap = await purchasesArchiveCol.orderBy('epochMs', 'desc').limit(limit).get();
+      let items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (type && type !== 'ALL') {
+        items = items.filter((it) => it.type === type);
+      }
+      if (custodyId) {
+        items = items.filter((it) => it.custodyId === custodyId);
+      }
+      return items;
+    },
+
+    async getCustodyOverview() {
+      const [ledgerSnap, topupsSnap, archiveSnap] = await Promise.all([
+        custodyLedgerCol.orderBy('epochMs', 'desc').limit(50).get(),
+        custodyTopupsCol.orderBy('epochMs', 'desc').limit(80).get(),
+        purchasesArchiveCol.orderBy('epochMs', 'desc').limit(120).get(),
+      ]);
+      const ledger = ledgerSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const activeCustody = ledger.find((c) => c.status === 'مفتوحة / جارية') || null;
+      const topups = topupsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const purchasesArchive = archiveSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      return {
+        activeCustody,
+        ledger,
+        topups,
+        purchasesArchive,
+        paymentMethods: PAYMENT_METHODS,
+      };
+    },
+
+    /**
+     * Transactional Custody Top-Up with Automatic Rollover (SYSTEM_SPEC Rule 7):
+     * - Closes the currently open custody (`تمت التسوية`)
+     * - Carries over `previousAvailable = cashReceived - totalPurchases - extraExpenses`
+     * - Opens a new custody `CST-YYYYMMDD-N` with `cashReceived = previousAvailable + addedAmount`
+     * - Records top-up in `custody_topups` with PRIVATE `proofFileId`
+     */
+    async topUpCustody({ amount, method, runnerName, notes, proofFileId, opId, actor }) {
+      const addedAmount = round2(Number(amount || 0));
+      if (!Number.isFinite(addedAmount) || addedAmount <= 0) {
+        return { ok: false, statusCode: 400, message: 'مبلغ شحن العهدة يجب أن يكون أكبر من صفر' };
+      }
+      if (!PAYMENT_METHODS.includes(method)) {
+        return {
+          ok: false,
+          statusCode: 400,
+          message: `طريقة الدفع غير معتمدة — الطرق القياسية فقط: ${PAYMENT_METHODS.join('، ')}`,
+        };
+      }
+
+      const idemRef = opId ? idempotencyCol.doc(`TOPUP_${String(opId).slice(0, 100)}`) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const newId = idemSnap.data().custodyId;
+            const cSnap = newId ? await tx.get(custodyLedgerCol.doc(newId)) : null;
+            return {
+              ok: true,
+              duplicate: true,
+              custody: cSnap?.exists ? { id: cSnap.id, ...cSnap.data() } : null,
+            };
+          }
+        }
+
+        const ledgerSnap = await tx.get(custodyLedgerCol);
+        const allCustodies = ledgerSnap.docs.map((d) => ({
+          id: d.id,
+          ref: d.ref,
+          data: d.data(),
+        }));
+        const openCustody = allCustodies.find((c) => c.data.status === 'مفتوحة / جارية') || null;
+
+        const now = nowIsoShort();
+        const ymd = now.slice(0, 10).replace(/-/g, '');
+        const todayPrefix = `CST-${ymd}-`;
+        const todaySeq =
+          allCustodies.filter((c) => String(c.id).startsWith(todayPrefix)).length + 1;
+        const newCustodyId = `${todayPrefix}${todaySeq}`;
+
+        let previousAvailable = 0;
+        let previousCustodyId = '';
+        if (openCustody) {
+          previousCustodyId = openCustody.id;
+          previousAvailable = round2(
+            Number(openCustody.data.cashReceived || 0) -
+              Number(openCustody.data.totalPurchases || 0) -
+              Number(openCustody.data.extraExpenses || 0)
+          );
+          tx.set(openCustody.ref, {
+            ...openCustody.data,
+            remainingBalance: previousAvailable,
+            status: 'تمت التسوية',
+            settledAt: now,
+            settledBy: actor.name,
+            closedReason: `ترحيل تلقائي للرصيد (${previousAvailable.toFixed(2)} ج.م) إلى ${newCustodyId}`,
+            updatedAt: now,
+          });
+        }
+
+        const newCashReceived = round2(previousAvailable + addedAmount);
+        const resolvedRunner =
+          String(runnerName || '').trim() ||
+          openCustody?.data?.runnerName ||
+          'كريم حسن (مسئول المشتريات)';
+
+        const newCustody = {
+          id: newCustodyId,
+          date: now.slice(0, 10),
+          runnerName: resolvedRunner,
+          carriedOverBalance: previousAvailable,
+          addedAmount,
+          cashReceived: newCashReceived,
+          totalPurchases: 0,
+          extraExpenses: 0,
+          remainingBalance: newCashReceived,
+          status: 'مفتوحة / جارية',
+          notes: String(notes || '').trim(),
+          previousCustodyId,
+          createdAt: now,
+          updatedAt: now,
+          epochMs: Date.now(),
+          settledAt: '',
+          settledBy: '',
+        };
+        tx.set(custodyLedgerCol.doc(newCustodyId), newCustody);
+
+        const topupId = `TOP-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .slice(2, 5)
+          .toUpperCase()}`;
+        const topupRecord = {
+          id: topupId,
+          transferDate: now,
+          epochMs: Date.now(),
+          custodyId: newCustodyId,
+          previousCustodyId,
+          carriedOverBalance: previousAvailable,
+          amount: addedAmount,
+          newCashReceived,
+          method,
+          proofFileId: String(proofFileId || '').trim(),
+          addedBy: actor.email,
+          addedByName: actor.name,
+          notes: String(notes || '').trim(),
+        };
+        tx.set(custodyTopupsCol.doc(topupId), topupRecord);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            custodyId: newCustodyId,
+            topupId,
+            actorEmail: actor.email,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'CUSTODY_TOPUP_ROLLOVER',
+          status: 'نجاح',
+          summary: `شحن عهدة جديدة ${newCustodyId} بمبلغ ${addedAmount.toFixed(2)} ج.م (${method}) + رصيد مرحّل ${previousAvailable.toFixed(2)} ج.م = ${newCashReceived.toFixed(2)} ج.م`,
+          targetId: newCustodyId,
+          changes: {
+            previousCustodyId,
+            previousAvailable,
+            addedAmount,
+            newCashReceived,
+            method,
+          },
+        });
+
+        return {
+          ok: true,
+          duplicate: false,
+          custody: newCustody,
+          topup: topupRecord,
+          previousCustodyId,
+          previousAvailable,
+        };
+      });
+    },
+
+    async addCustodyExtraExpense({ amount, reason, receiptFileId, opId, actor }) {
+      const expenseAmount = round2(Number(amount || 0));
+      const cleanReason = String(reason || '').trim();
+      if (!Number.isFinite(expenseAmount) || expenseAmount <= 0) {
+        return { ok: false, statusCode: 400, message: 'قيمة المصروف الإضافي يجب أن تكون أكبر من صفر' };
+      }
+      if (cleanReason.length < 2) {
+        return { ok: false, statusCode: 400, message: 'يرجى كتابة سبب المصروف الإضافي' };
+      }
+
+      const idemRef = opId ? idempotencyCol.doc(`EXP_${String(opId).slice(0, 100)}`) : null;
+
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const activeSnap = await tx.get(
+              custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+            );
+            return {
+              ok: true,
+              duplicate: true,
+              custody: activeSnap.empty ? null : { id: activeSnap.docs[0].id, ...activeSnap.docs[0].data() },
+            };
+          }
+        }
+
+        const activeSnap = await tx.get(
+          custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+        );
+        if (activeSnap.empty) {
+          return { ok: false, statusCode: 409, message: 'لا توجد عهدة مفتوحة حالياً' };
+        }
+
+        const custodyDoc = activeSnap.docs[0];
+        const custody = { id: custodyDoc.id, ...custodyDoc.data() };
+        const now = nowIsoShort();
+        const newExtra = round2(Number(custody.extraExpenses || 0) + expenseAmount);
+        const newRemaining = round2(
+          Number(custody.cashReceived || 0) - Number(custody.totalPurchases || 0) - newExtra
+        );
+
+        const updatedCustody = {
+          ...custody,
+          extraExpenses: newExtra,
+          remainingBalance: newRemaining,
+          updatedAt: now,
+        };
+        tx.set(custodyDoc.ref, updatedCustody);
+
+        const entryId = `EXP-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .slice(2, 5)
+          .toUpperCase()}`;
+        const entry = {
+          id: entryId,
+          type: 'EXTRA_EXPENSE',
+          timestamp: now,
+          epochMs: Date.now(),
+          custodyId: custody.id,
+          asin: 'EXTRA-EXPENSE',
+          productName: `مصروف إضافي: ${cleanReason}`,
+          qty: 1,
+          linkedOrderIds: [],
+          costEgp: expenseAmount,
+          storeName: '',
+          branch: '',
+          notes: cleanReason,
+          receiptFileId: String(receiptFileId || '').trim(),
+          purchasedBy: actor.email,
+          purchasedByName: actor.name,
+          undone: false,
+        };
+        tx.set(purchasesArchiveCol.doc(entryId), entry);
+
+        if (idemRef) {
+          tx.set(idemRef, {
+            opId: String(opId),
+            entryId,
+            custodyId: custody.id,
+            createdAt: now,
+            epochMs: Date.now(),
+          });
+        }
+
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'CUSTODY_EXTRA_EXPENSE',
+          status: 'نجاح',
+          summary: `تسجيل مصروف إضافي ${expenseAmount.toFixed(2)} ج.م على العهدة ${custody.id} (${cleanReason})`,
+          targetId: custody.id,
+          changes: { amount: expenseAmount, reason: cleanReason, newRemaining },
+        });
+
+        return { ok: true, duplicate: false, custody: updatedCustody, entry };
+      });
+    },
+
+    async settleActiveCustody({ notes, opId, actor }) {
+      const idemRef = opId ? idempotencyCol.doc(`SETTLE_${String(opId).slice(0, 100)}`) : null;
+      return db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            return { ok: true, duplicate: true, custodyId: idemSnap.data().custodyId };
+          }
+        }
+        const activeSnap = await tx.get(
+          custodyLedgerCol.where('status', '==', 'مفتوحة / جارية').limit(1)
+        );
+        if (activeSnap.empty) {
+          return { ok: false, statusCode: 409, message: 'لا توجد عهدة مفتوحة لتسويتها' };
+        }
+        const doc = activeSnap.docs[0];
+        const cur = { id: doc.id, ...doc.data() };
+        const now = nowIsoShort();
+        const finalRemaining = round2(
+          Number(cur.cashReceived || 0) - Number(cur.totalPurchases || 0) - Number(cur.extraExpenses || 0)
+        );
+        const settled = {
+          ...cur,
+          remainingBalance: finalRemaining,
+          status: 'تمت التسوية',
+          settledAt: now,
+          settledBy: actor.name,
+          notes: notes ? `${cur.notes ? `${cur.notes} — ` : ''}${String(notes).trim()}` : cur.notes,
+          updatedAt: now,
+        };
+        tx.set(doc.ref, settled);
+        if (idemRef) {
+          tx.set(idemRef, { opId: String(opId), custodyId: cur.id, createdAt: now, epochMs: Date.now() });
+        }
+        const auditId = makeAuditId();
+        tx.set(auditCol.doc(auditId), {
+          id: auditId,
+          timestamp: now,
+          epochMs: Date.now(),
+          actorEmail: actor.email,
+          actorName: actor.name,
+          actorRole: actor.teamCode,
+          division: 'متجر أمازون',
+          action: 'CUSTODY_SETTLED',
+          status: 'نجاح',
+          summary: `تسوية وإغلاق العهدة ${cur.id} — صافي الرصيد النهائي: ${finalRemaining.toFixed(2)} ج.م`,
+          targetId: cur.id,
+          changes: { finalRemaining, notes: String(notes || '') },
+        });
+        return { ok: true, duplicate: false, custody: settled };
+      });
     },
   };
 }

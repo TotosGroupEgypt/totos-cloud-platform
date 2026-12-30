@@ -17,6 +17,8 @@ export type ActiveRoute =
   | 'dashboard'
   | 'amazon-orders'
   | 'mobile-ops'
+  | 'amazon-purchasing'
+  | 'amazon-custody'
   | 'task-calendar'
   | 'admin-users'
   | 'admin-roles'
@@ -156,4 +158,110 @@ export interface AuditLogEntry {
     before?: Record<string, unknown>;
     after?: Record<string, unknown>;
   } | null;
+}
+
+// Phase 2 Part 2A: Purchasing & Custody
+export type PaymentMethod = 'تحويل بنكي' | 'انستا باي' | 'فودافون كاش' | 'نقدي';
+
+export interface ShoppingListLinkedOrder {
+  docId: string;
+  orderId: string;
+  qty: number;
+  purchasedQty: number;
+  remainingQty: number;
+  shipBy: string;
+  orderDate: string;
+  version: number;
+}
+
+export interface ShoppingListItem {
+  asin: string;
+  nameAr: string;
+  nameEn: string;
+  amazonLink: string;
+  imageColor: string;
+  imageLabel: string;
+  unitPriceEgp: number;
+  suggestedStore: string;
+  earliestShipBy: string;
+  totalQty: number;
+  purchasedQty: number;
+  remainingQty: number;
+  opsNotes: string;
+  linkedOrderIds: string[];
+  linkedOrders: ShoppingListLinkedOrder[];
+}
+
+export interface ShoppingListResponse {
+  totalActiveOrders: number;
+  uniqueAsins: number;
+  totalRemainingQty: number;
+  items: ShoppingListItem[];
+}
+
+export interface PurchaseArchiveEntry {
+  id: string;
+  type: 'ITEM_PURCHASE' | 'VISA-RECEIPT' | 'EXTRA_EXPENSE';
+  timestamp: string;
+  epochMs: number;
+  custodyId: string;
+  asin: string;
+  productName: string;
+  qty: number;
+  linkedOrderIds: string[];
+  roundId?: string;
+  costEgp: number;
+  storeName: string;
+  branch: string;
+  notes: string;
+  receiptFileId: string;
+  purchasedBy: string;
+  purchasedByName: string;
+  undone: boolean;
+  undoneBy?: string;
+  undoneByName?: string;
+  undoneAt?: string;
+}
+
+export interface CustodyRecord {
+  id: string;
+  date: string;
+  runnerName: string;
+  carriedOverBalance: number;
+  addedAmount: number;
+  cashReceived: number;
+  totalPurchases: number;
+  extraExpenses: number;
+  remainingBalance: number;
+  status: 'مفتوحة / جارية' | 'تمت التسوية';
+  notes: string;
+  previousCustodyId?: string;
+  closedReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  settledAt: string;
+  settledBy: string;
+}
+
+export interface CustodyTopUpRecord {
+  id: string;
+  transferDate: string;
+  custodyId: string;
+  previousCustodyId: string;
+  carriedOverBalance: number;
+  amount: number;
+  newCashReceived: number;
+  method: PaymentMethod;
+  proofFileId: string;
+  addedBy: string;
+  addedByName: string;
+  notes: string;
+}
+
+export interface CustodyOverview {
+  activeCustody: CustodyRecord | null;
+  ledger: CustodyRecord[];
+  topups: CustodyTopUpRecord[];
+  purchasesArchive: PurchaseArchiveEntry[];
+  paymentMethods: PaymentMethod[];
 }

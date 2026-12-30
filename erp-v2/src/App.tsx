@@ -70,6 +70,8 @@ import { buildErpTheme } from './theme/themeConfig';
 import { DashboardPage } from './pages/DashboardPage';
 import { AmazonOrdersWebPage } from './pages/AmazonOrdersWebPage';
 import { MobileOpsDecisionPage } from './pages/MobileOpsDecisionPage';
+import { PurchasingPage } from './pages/PurchasingPage';
+import { CustodyPage } from './pages/CustodyPage';
 import { TaskCalendarPage } from './pages/TaskCalendarPage';
 import { UsersPage } from './pages/admin/UsersPage';
 import { PermissionsPage } from './pages/admin/PermissionsPage';
@@ -88,6 +90,8 @@ const ROUTE_TITLES: Record<ActiveRoute, string> = {
   dashboard: 'الرئيسية',
   'amazon-orders': 'طلبات أمازون',
   'mobile-ops': 'قرارات التشغيل',
+  'amazon-purchasing': 'المشتريات',
+  'amazon-custody': 'العهدة',
   'task-calendar': 'Task Calendar',
   'admin-users': 'المستخدمون',
   'admin-roles': 'الصلاحيات',
@@ -98,6 +102,8 @@ const ROUTE_TO_GROUP: Record<ActiveRoute, string> = {
   dashboard: 'workspace',
   'amazon-orders': 'amazon',
   'mobile-ops': 'amazon',
+  'amazon-purchasing': 'amazon',
+  'amazon-custody': 'amazon',
   'task-calendar': 'tracking',
   'admin-users': 'admin',
   'admin-roles': 'admin',
@@ -463,14 +469,17 @@ export const App: React.FC = () => {
             key: 'amazon-purchasing',
             label: 'المشتريات',
             icon: <ShoppingCartOutlined />,
-            ready: false,
+            route: 'amazon-purchasing',
+            ready: true,
             roles: ['ADMIN', 'PURCHASE'],
+            badge: orders.filter((o) => o.status === 'مطلوب شراء').length,
           },
           {
             key: 'amazon-custody',
             label: 'العهدة',
             icon: <WalletOutlined />,
-            ready: false,
+            route: 'amazon-custody',
+            ready: true,
             roles: ['ADMIN', 'PURCHASE'],
           },
           {
@@ -1066,6 +1075,25 @@ export const App: React.FC = () => {
                 onRetry={() => setSimState('ready')}
                 onDecideOrder={handleDecideOrder}
                 onUndoOrder={handleUndoOrder}
+                onNavigate={(r) => navigate(r)}
+              />
+            )}
+
+            {activeRoute === 'amazon-purchasing' && (
+              <PurchasingPage
+                role={role}
+                simState={simState}
+                onRetry={() => setSimState('ready')}
+                onOrdersMutated={refreshOrders}
+                onNavigate={(r) => navigate(r)}
+              />
+            )}
+
+            {activeRoute === 'amazon-custody' && (
+              <CustodyPage
+                role={role}
+                simState={simState}
+                onRetry={() => setSimState('ready')}
                 onNavigate={(r) => navigate(r)}
               />
             )}
